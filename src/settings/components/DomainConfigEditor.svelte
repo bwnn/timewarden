@@ -307,6 +307,11 @@ async function handleSave() {
           ({formatLimitSeconds(config.dailyLimitSeconds)})
         </span>
       </div>
+      {#if lockedDay !== null}
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          Changes to the limit and reset time apply from the next reset.
+        </p>
+      {/if}
     </div>
 
     <!-- Advanced Options Toggle -->
