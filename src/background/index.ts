@@ -14,8 +14,9 @@
  * handlers, and dispatches alarms.
  */
 
-import { ALARM_PREFIX } from '$lib/constants';
-import type { BlockedStatusResponse, Message } from '$lib/types';
+import { type BackupFile, buildBackup, mergeImportedUsage, parseBackup } from '$lib/backup';
+import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
+import type { BlockedStatusResponse, DomainConfig, GlobalSettings, Message } from '$lib/types';
 
 /** Alarm name for periodic badge text refresh */
 const BADGE_REFRESH_ALARM = 'badge-refresh';
@@ -31,6 +32,7 @@ const VISITS_RECOVERED_KEY = 'visitsRecoveredThisSession';
 
 import { getCurrentPeriodDate } from '$lib/utils';
 import {
+    clearAllGracePeriods,
     enforceExistingBlocks,
     handleGraceEndAlarm,
     handleNavigationCheck,
@@ -45,12 +47,15 @@ import {
     scheduleNextReset,
 } from './reset-manager';
 import {
+    clearPersistedRuntimeState,
     getDomainConfig,
     getDomainConfigs,
     getDomainUsage,
     getGlobalSettings,
     loadStorage,
     removeDomainConfig,
+    replaceStorageData,
+    runStorageMigrations,
     saveDomainConfig,
     saveGlobalSettings,
 } from './storage-manager';
@@ -61,6 +66,7 @@ import {
     refreshTrackedDomains,
 } from './tab-tracker';
 import {
+    clearAllPauses,
     flushActiveTracking,
     getAllDomainStatus,
     getStatusForDomain,
@@ -73,6 +79,7 @@ import {
     rescheduleTrackingAlarms,
     restorePauseState,
     scheduleReevaluation,
+    stopAllTracking,
     togglePause as togglePauseImpl,
     updateBadge,
 } from './timer-engine';
@@ -110,6 +117,9 @@ function initialize(): Promise<void> {
 }
 
 async function runInitialization(): Promise<void> {
+    // Upgrade persisted data before ANY other storage read in this module.
+    await runStorageMigrations();
+
     const storage = await loadStorage();
     console.log('[TimeWarden] Background initializing', {
         domains: storage.domains.length,
@@ -201,6 +211,115 @@ async function rescheduleTrackedDomainAlarms(): Promise<void> {
         if (tracking.startedAt == null) continue;
         await rescheduleTrackingAlarms(domain);
     }
+}
+
+// ============================================================
+// Backup Import
+// ============================================================
+
+/**
+ * Apply a backup that the caller has already parsed and validated.
+ * Never trusts the UI: the JSON is re-parsed before this runs.
+ */
+async function applyImportedBackup(
+    backup: BackupFile,
+    includeUsage: boolean,
+): Promise<{ success: true; domainCount: number; usageDays: number }> {
+    // 1. Flush in-flight time, then stop every session so no tracking write
+    //    can land after the replacement below.
+    await flushActiveTracking();
+    await stopAllTracking();
+
+    // 2. Drop every pause and grace period: memory, alarms and persisted
+    //    runtime state.
+    await clearAllPauses();
+    await clearAllGracePeriods();
+    await clearPersistedRuntimeState();
+
+    // 3. Replace domains, settings and usage in ONE mutex-protected write.
+    //    Imported history never overwrites a domain's current period.
+    const current = await loadStorage();
+    const currentPeriodDates = computeCurrentPeriodDates(current.domains, current.settings);
+    const usage = includeUsage
+        ? mergeImportedUsage(current.usage, backup.data.usage, currentPeriodDates)
+        : current.usage;
+
+    await replaceStorageData({
+        domains: backup.data.domains,
+        settings: backup.data.settings,
+        usage,
+    });
+
+    // 4. Rebuild runtime state from the new configuration.
+    await clearOrphanedAlarms(backup.data.domains);
+    await refreshTrackedDomains();
+    await recoverTabState(false);
+    await scheduleAllResets();
+    await enforceExistingBlocks();
+    scheduleReevaluation();
+    await updateBadge().catch((err) => {
+        console.error('[TimeWarden] Badge update after import error:', err);
+    });
+
+    console.log(
+        `[TimeWarden] Imported backup: ${backup.data.domains.length} domains, ` +
+            `${usage.length} usage days (history ${includeUsage ? 'merged' : 'kept'})`,
+    );
+
+    return {
+        success: true,
+        domainCount: backup.data.domains.length,
+        usageDays: usage.length,
+    };
+}
+
+/** Map the period date of every currently-configured domain. */
+function computeCurrentPeriodDates(
+    domains: DomainConfig[],
+    settings: GlobalSettings,
+): Record<string, string> {
+    const dates: Record<string, string> = {};
+    for (const config of domains) {
+        dates[config.domain] = getCurrentPeriodDate(config, settings.resetTime);
+    }
+    return dates;
+}
+
+/**
+ * Domain encoded in an alarm name, for alarm types that must not outlive
+ * their domain. Returns null for unrelated alarms (badge refresh, pause, grace).
+ */
+function domainForAlarm(alarmName: string): string | null {
+    if (alarmName.startsWith(ALARM_PREFIX.RESET)) {
+        return alarmName.slice(ALARM_PREFIX.RESET.length);
+    }
+    if (alarmName.startsWith(ALARM_PREFIX.LIMIT_REACHED)) {
+        return alarmName.slice(ALARM_PREFIX.LIMIT_REACHED.length);
+    }
+    if (alarmName.startsWith(ALARM_PREFIX.NOTIFY_RULE)) {
+        const separator = alarmName.indexOf(ALARM_RULE_SEPARATOR);
+        if (separator < 0) return null;
+        return alarmName.slice(separator + ALARM_RULE_SEPARATOR.length);
+    }
+    return null;
+}
+
+/**
+ * Clear reset and threshold alarms for domains that no longer exist (or are
+ * disabled) after an import. Alarms of surviving domains are left alone.
+ */
+async function clearOrphanedAlarms(domains: DomainConfig[]): Promise<void> {
+    const enabled = new Set(domains.filter((d) => d.enabled).map((d) => d.domain));
+    const alarms = await browser.alarms.getAll();
+
+    await Promise.all(
+        alarms
+            .filter((alarm) => {
+                const domain = domainForAlarm(alarm.name);
+                return domain !== null && !enabled.has(domain);
+            })
+            .map((alarm) => browser.alarms.clear(alarm.name)),
+    );
 }
 
 // ============================================================
@@ -318,6 +437,25 @@ browser.runtime.onMessage.addListener(
 
             case 'GET_BLOCKED_STATUS':
                 return safeHandler(() => getBlockedStatusForDomain(message.domain));
+
+            case 'EXPORT_DATA':
+                return safeHandler(async () => {
+                    const storage = await loadStorage();
+                    return buildBackup(storage, browser.runtime.getManifest().version);
+                });
+
+            case 'IMPORT_DATA':
+                return safeHandler(async () => {
+                    await initialize();
+
+                    // Re-parse and re-validate: never trust the UI's copy.
+                    const parsed = parseBackup(message.backupJson);
+                    if (!parsed.ok) {
+                        return { error: parsed.error, type: 'IMPORT_DATA' };
+                    }
+
+                    return applyImportedBackup(parsed.backup, message.includeUsage);
+                });
 
             default:
                 console.warn('[TimeWarden] Unknown message type:', message);

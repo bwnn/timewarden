@@ -217,7 +217,9 @@ export type Message =
     | { type: 'SAVE_DOMAIN_CONFIG'; config: DomainConfig }
     | { type: 'REMOVE_DOMAIN'; domain: string }
     | { type: 'SAVE_GLOBAL_SETTINGS'; settings: GlobalSettings }
-    | { type: 'GET_BLOCKED_STATUS'; domain: string };
+    | { type: 'GET_BLOCKED_STATUS'; domain: string }
+    | { type: 'EXPORT_DATA' }
+    | { type: 'IMPORT_DATA'; backupJson: string; includeUsage: boolean };
 
 /** Response for the blocked page stats query */
 export interface BlockedStatusResponse {
