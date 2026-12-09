@@ -15,6 +15,7 @@ import type {
     DailyUsage,
     DomainConfig,
     DomainUsage,
+    FocusState,
     GlobalSettings,
     PersistedGraceState,
     PersistedPauseState,
@@ -27,6 +28,7 @@ import {
     getEffectiveLimit,
     getEffectiveResetTime,
 } from '$lib/utils';
+import { normalizeFocusState } from './runtime-state';
 
 // ============================================================
 // Core Storage Access
@@ -192,11 +194,19 @@ export function replaceStorageData(data: {
 }
 
 /**
- * Drop all persisted pause and grace bookkeeping in one write.
- * In-memory and alarm clearing is owned by timer-engine / block-manager.
+ * Drop all persisted pause and grace bookkeeping in one write while keeping an
+ * active focus session. In-memory and alarm clearing is owned by
+ * timer-engine / block-manager.
+ *
+ * Used by backup import: a fresh backup must not be able to cancel focus mode
+ * early. Pauses and grace periods are rebuilt from scratch instead.
  */
-export function clearPersistedRuntimeState(): Promise<void> {
-    return withStorageMutex(() => saveStorage({ runtimeState: {} }));
+export function clearPersistedRuntimeStateExceptFocus(): Promise<void> {
+    return withStorageMutex(async () => {
+        const runtime = await getRuntimeState();
+        const focus = normalizeFocusState(runtime.focus);
+        await saveStorage({ runtimeState: focus ? { focus } : {} });
+    });
 }
 
 // ============================================================
@@ -254,6 +264,23 @@ export function setPersistedGraceEnd(
             delete entries[domain];
         }
         await saveStorage({ runtimeState: { ...runtime, grace: entries } });
+    });
+}
+
+/**
+ * Persist (or clear, when `focus` is null) the global focus session, leaving
+ * pause and grace bookkeeping untouched.
+ */
+export function setPersistedFocusState(focus: FocusState | null): Promise<void> {
+    return withStorageMutex(async () => {
+        const runtime = await getRuntimeState();
+        const next: RuntimeState = { ...runtime };
+        if (focus) {
+            next.focus = focus;
+        } else {
+            delete next.focus;
+        }
+        await saveStorage({ runtimeState: next });
     });
 }
 

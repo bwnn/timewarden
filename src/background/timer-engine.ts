@@ -16,6 +16,7 @@
 
 import { notifyRuleAlarmName, parseNotifyRuleAlarmName } from '$lib/alarm-names';
 import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
+import { focusBadgeText, isFocusActive } from '$lib/focus';
 import { canStartPause } from '$lib/pause';
 import { isInBlockWindow } from '$lib/schedule';
 import type {
@@ -33,6 +34,7 @@ import {
     getNextResetDate,
 } from '$lib/utils';
 import { getGraceRemainingSeconds, isDomainInGracePeriod, startGracePeriod } from './block-manager';
+import { getActiveFocus } from './focus-state';
 import { notifyCustomRule } from './notification-manager';
 import { chargeablePauseSeconds, resolveRestoredPause } from './runtime-state';
 import {
@@ -186,6 +188,10 @@ async function shouldTrackDomain(domain: string): Promise<'focused' | 'audible' 
 
     // Paused domains should not be tracked
     if (pausedDomains.has(domain)) return false;
+
+    // Focus mode blocks every site and must not drain any of their limits.
+    const focus = getActiveFocus();
+    if (isFocusActive(focus, Date.now())) return false;
 
     const tracking = activeTracking.get(domain);
     if (!tracking || tracking.tabs.size === 0) return false;
@@ -583,11 +589,14 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         usage?.limitSeconds ?? getEffectiveLimit(config, getDayOfWeekForDate(date));
     const timeRemainingSeconds = Math.max(0, limitSeconds - timeSpentSeconds);
 
-    // Resolve why the site is blocked right now. A limit block wins when both
-    // apply so the blocked page keeps its "Time's Up" view.
+    // Resolve why the site is blocked right now. Priority is limit > schedule
+    // > focus so the blocked page keeps its "Time's Up" view when several
+    // apply.
     const now = new Date();
     const windowState = isInBlockWindow(config.blockSchedules ?? [], now);
     const isLimitBlocked = usage?.blocked ?? false;
+    const focus = getActiveFocus();
+    const isFocusBlocked = isFocusActive(focus, now.getTime());
 
     let blockReason: BlockReason | null = null;
     let blockedUntil: string | null = null;
@@ -597,6 +606,9 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
     } else if (windowState.active) {
         blockReason = 'schedule';
         blockedUntil = windowState.endsAt.toISOString();
+    } else if (isFocusBlocked && focus) {
+        blockReason = 'focus';
+        blockedUntil = new Date(focus.endsAt).toISOString();
     }
 
     // Compute pause state
@@ -615,7 +627,7 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         sessionCount: usage?.sessions.length ?? 0,
         isPaused: pauseInfo.isPaused,
         pauseRemainingSeconds: pauseInfo.pauseRemainingSeconds,
-        isBlocked: isLimitBlocked || windowState.active,
+        isBlocked: isLimitBlocked || windowState.active || isFocusBlocked,
         blockReason,
         blockedUntil,
         isTracking,
@@ -1092,6 +1104,9 @@ export function getPauseState(
 // Toolbar Badge
 // ============================================================
 
+/** Purple badge background while focus mode is active. */
+const FOCUS_BADGE_COLOR = '#7c3aed';
+
 /**
  * Handle for the rapid badge refresh timer.
  * Active when the badge shows a live countdown (pause or grace period).
@@ -1117,6 +1132,9 @@ function scheduleRapidBadgeRefresh(): void {
  * Update the toolbar badge to show time remaining for the current active domain.
  * Shows remaining time for the focused tracked domain, or clears badge if none.
  *
+ * While focus mode is active the badge shows the focus countdown instead of
+ * any per-site value, since focus blocks every tracked site at once.
+ *
  * When the badge shows a countdown (paused or grace period), schedules a
  * rapid 1-second refresh timer so the countdown updates smoothly.
  */
@@ -1126,6 +1144,16 @@ export async function updateBadge(): Promise<void> {
         clearTimeout(badgeRefreshTimer);
         badgeRefreshTimer = null;
     }
+
+    // Focus mode is global, so it overrides the per-site badge. The 30-second
+    // badge-refresh alarm keeps the minute countdown current.
+    const focusText = focusBadgeText(getActiveFocus(), Date.now());
+    if (focusText) {
+        await browser.action.setBadgeText({ text: focusText });
+        await browser.action.setBadgeBackgroundColor({ color: FOCUS_BADGE_COLOR }); // purple
+        return;
+    }
+
     // Find the domain of the currently active tab
     const currentDomain = tabDomainMap.get(activeTabId);
 

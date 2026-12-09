@@ -14,14 +14,16 @@
  * handlers, and dispatches alarms.
  */
 
-import { domainForAlarm, isScheduleAlarm } from '$lib/alarm-names';
+import { domainForAlarm, isFocusEndAlarm, isScheduleAlarm } from '$lib/alarm-names';
 import { type BackupFile, buildBackup, mergeImportedUsage, parseBackup } from '$lib/backup';
 import { ALARM_PREFIX } from '$lib/constants';
+import { isFocusActive } from '$lib/focus';
 import { isInBlockWindow } from '$lib/schedule';
 import type {
     BlockedStatusResponse,
     BlockReason,
     DomainConfig,
+    FocusStateResponse,
     GlobalSettings,
     Message,
 } from '$lib/types';
@@ -47,6 +49,8 @@ import {
     isGraceEndAlarm,
     restoreGraceState,
 } from './block-manager';
+import { endFocus, getFocusStateResponse, restoreFocusState, startFocus } from './focus-manager';
+import { getActiveFocus } from './focus-state';
 import { initNotificationClickHandler } from './notification-manager';
 import {
     checkMissedResets,
@@ -60,7 +64,7 @@ import {
     rescheduleScheduleAlarm,
 } from './schedule-manager';
 import {
-    clearPersistedRuntimeState,
+    clearPersistedRuntimeStateExceptFocus,
     getDomainConfig,
     getDomainConfigs,
     getDomainUsage,
@@ -162,12 +166,14 @@ async function runInitialization(): Promise<void> {
         listenersRegistered = true;
     }
 
-    // 4. Restore pause and grace state persisted before the previous
+    // 4. Restore pause, grace and focus state persisted before the previous
     //    event-page unload. MUST happen before recovering tabs/reevaluating:
     //    an expired pause is charged, an expired grace blocks immediately,
-    //    and a still-active pause/grace keeps the domain out of tracking.
+    //    an expired focus is cleared, and a still-active pause/grace/focus
+    //    keeps the affected domains out of tracking.
     await restorePauseState();
     await restoreGraceState();
+    await restoreFocusState();
 
     // 5. Refresh the tracked domains cache
     await refreshTrackedDomains();
@@ -252,10 +258,11 @@ async function applyImportedBackup(
     await stopAllTracking();
 
     // 2. Drop every pause and grace period: memory, alarms and persisted
-    //    runtime state.
+    //    runtime state. An active focus session survives the import — a
+    //    backup must never be a way out of focus mode.
     await clearAllPauses();
     await clearAllGracePeriods();
-    await clearPersistedRuntimeState();
+    await clearPersistedRuntimeStateExceptFocus();
 
     // 3. Replace domains, settings and usage in ONE mutex-protected write.
     //    Imported history never overwrites a domain's current period.
@@ -467,6 +474,32 @@ browser.runtime.onMessage.addListener(
                     );
                 });
 
+            case 'START_FOCUS':
+                return safeHandler(async () => {
+                    // Restored state must exist before extending; the focus
+                    // manager clamps the requested duration itself.
+                    await initialize();
+                    const focus = await startFocus(message.minutes);
+                    const response: FocusStateResponse = {
+                        active: true,
+                        endsAt: new Date(focus.endsAt).toISOString(),
+                    };
+                    return response;
+                });
+
+            case 'END_FOCUS':
+                return safeHandler(async () => {
+                    await initialize();
+                    await endFocus();
+                    return { success: true };
+                });
+
+            case 'GET_FOCUS_STATE':
+                return safeHandler(async () => {
+                    await initialize();
+                    return getFocusStateResponse();
+                });
+
             default:
                 console.warn('[TimeWarden] Unknown message type:', message);
                 return undefined;
@@ -501,7 +534,10 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
     const usage = await getDomainUsage(domain, date);
 
     // Resolve the current block reason the same way StatusResponse does.
+    // Priority: limit > schedule > focus.
     const windowState = isInBlockWindow(config.blockSchedules ?? [], now);
+    const focus = getActiveFocus();
+    const isFocusBlocked = isFocusActive(focus, now.getTime());
     let blockReason: BlockReason | null = null;
     let blockedUntil: string | null = null;
     if (usage?.blocked) {
@@ -510,6 +546,9 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
     } else if (windowState.active) {
         blockReason = 'schedule';
         blockedUntil = windowState.endsAt.toISOString();
+    } else if (isFocusBlocked && focus) {
+        blockReason = 'focus';
+        blockedUntil = new Date(focus.endsAt).toISOString();
     }
 
     if (!usage) {
@@ -586,6 +625,8 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
         runSerialized(() => handleGraceEndAlarm(name)).catch((err) =>
             console.error('[TimeWarden] Grace end alarm error:', err),
         );
+    } else if (isFocusEndAlarm(name)) {
+        endFocus().catch((err) => console.error('[TimeWarden] Focus end alarm error:', err));
     } else if (name.startsWith(ALARM_PREFIX.NOTIFY_RULE)) {
         handleNotificationAlarm(name).catch((err) =>
             console.error('[TimeWarden] Notification alarm error:', err),

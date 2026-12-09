@@ -34,8 +34,10 @@ const fakeStorage = {
 };
 
 const {
+    clearPersistedRuntimeStateExceptFocus,
     getOrCreateDomainUsage,
     getRuntimeState,
+    setPersistedFocusState,
     setPersistedGraceEnd,
     setPersistedPauseState,
     updateDomainUsage,
@@ -156,6 +158,58 @@ describe('storage mutex', () => {
 
         const runtime = await getRuntimeState();
         expect(runtime.pauses).toEqual({ 'b.example': pause });
+    });
+});
+
+describe('focus persistence', () => {
+    const focus = { startedAt: 1_000_000, endsAt: 2_500_000 };
+
+    it('round-trips the focus session and leaves pauses alone', async () => {
+        await setPersistedPauseState('a.example', {
+            pausedAt: 1000,
+            previousPausedSeconds: 0,
+            allowanceSeconds: 300,
+            periodDate: '2026-01-15',
+        });
+
+        await setPersistedFocusState(focus);
+        expect((await getRuntimeState()).focus).toEqual(focus);
+        expect(Object.keys((await getRuntimeState()).pauses ?? {})).toEqual(['a.example']);
+
+        await setPersistedFocusState(null);
+        expect((await getRuntimeState()).focus).toBeUndefined();
+    });
+
+    it('clears pause and grace bookkeeping on import but keeps focus', async () => {
+        await setPersistedPauseState('a.example', {
+            pausedAt: 1000,
+            previousPausedSeconds: 0,
+            allowanceSeconds: 300,
+            periodDate: '2026-01-15',
+        });
+        await setPersistedGraceEnd('b.example', {
+            endsAt: 2_000_000,
+            periodDate: '2026-01-15',
+        });
+        await setPersistedFocusState(focus);
+
+        await clearPersistedRuntimeStateExceptFocus();
+
+        const runtime = await getRuntimeState();
+        expect(runtime.focus).toEqual(focus);
+        expect(runtime.pauses).toBeUndefined();
+        expect(runtime.grace).toBeUndefined();
+    });
+
+    it('drops an invalid focus record instead of preserving it', async () => {
+        storageData.runtimeState = {
+            focus: { startedAt: Number.NaN, endsAt: 2_500_000 },
+            pauses: {},
+        };
+
+        await clearPersistedRuntimeStateExceptFocus();
+
+        expect((await getRuntimeState()).focus).toBeUndefined();
     });
 });
 
