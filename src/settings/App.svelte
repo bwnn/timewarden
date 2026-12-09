@@ -113,13 +113,11 @@ async function loadData() {
 // -- Handlers: Global Settings -------------------------------------
 
 async function handleSaveGlobalSettings(newSettings: GlobalSettingsType) {
-    try {
-        await saveGlobalSettingsMsg(newSettings);
-        settings = newSettings;
-        applyTheme(newSettings.theme);
-    } catch (e) {
-        console.error('[TimeWarden] Failed to save global settings:', e);
-    }
+    // Let failures propagate so GlobalSettings can show an inline error and
+    // keep the pending edits instead of pretending the save succeeded.
+    await saveGlobalSettingsMsg(newSettings);
+    settings = newSettings;
+    applyTheme(newSettings.theme);
 }
 
 // -- Handlers: Domain Selection ------------------------------------

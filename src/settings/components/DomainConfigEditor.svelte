@@ -73,6 +73,7 @@ let domainInput = $state(mode === 'add' ? '' : config.domain);
 let showAdvanced = $state(mode === 'edit');
 let error = $state('');
 let saveStatus = $state<'idle' | 'saving' | 'saved' | 'error'>('idle');
+let saveErrorMessage = $state('');
 
 // -- Derived -------------------------------------------------------
 
@@ -190,6 +191,7 @@ async function handleSave() {
     }
 
     saveStatus = 'saving';
+    saveErrorMessage = '';
     try {
         await onsave($state.snapshot(config) as DomainConfig);
         if (mode === 'edit') {
@@ -203,7 +205,8 @@ async function handleSave() {
             }, 2000);
         }
         // In add mode, the parent will unmount this component (showAddForm = false)
-    } catch {
+    } catch (err) {
+        saveErrorMessage = err instanceof Error ? err.message : '';
         saveStatus = 'error';
     }
 }
@@ -449,7 +452,9 @@ async function handleSave() {
     {#if saveStatus === 'saved'}
       <span class="text-sm text-green-600 dark:text-green-400" role="status">Saved!</span>
     {:else if saveStatus === 'error'}
-      <span class="text-sm text-red-600 dark:text-red-400" role="alert">Save failed</span>
+      <span class="text-sm text-red-600 dark:text-red-400" role="alert">
+        Save failed{saveErrorMessage ? `: ${saveErrorMessage}` : ''}
+      </span>
     {/if}
     {#if mode === 'edit' && isDirty}
       <button

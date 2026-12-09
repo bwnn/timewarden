@@ -37,18 +37,34 @@ export interface DashboardData {
 
 /**
  * Send a typed message to the background script and await a response.
+ *
+ * Background handlers resolve `{ error, type }` instead of rejecting, so a
+ * failed message would otherwise look like a successful one. Surface those
+ * responses as rejected promises so callers can react to failures.
  */
 export async function sendMessage<T = MessageResponse>(message: Message): Promise<T> {
-    return browser.runtime.sendMessage(message) as Promise<T>;
+    const response = (await browser.runtime.sendMessage(message)) as unknown;
+
+    if (isErrorResponse(response)) {
+        throw new Error(response.error);
+    }
+
+    return response as T;
+}
+
+/** Narrow a message response to the `{ error: string }` failure shape. */
+function isErrorResponse(response: unknown): response is { error: string; type?: string } {
+    return (
+        typeof response === 'object' &&
+        response !== null &&
+        'error' in response &&
+        typeof (response as { error?: unknown }).error === 'string'
+    );
 }
 
 // ============================================================
 // Convenience senders
 // ============================================================
-
-export async function getStatus(domain: string): Promise<StatusResponse> {
-    return sendMessage<StatusResponse>({ type: 'GET_STATUS', domain });
-}
 
 export async function getAllStatus(): Promise<StatusResponse[]> {
     return sendMessage<StatusResponse[]>({ type: 'GET_ALL_STATUS' });
@@ -64,10 +80,6 @@ export async function getDashboardData(range: '7d' | '14d' | '30d'): Promise<Das
 
 export async function getSettings(): Promise<GlobalSettings> {
     return sendMessage<GlobalSettings>({ type: 'GET_SETTINGS' });
-}
-
-export async function getDomainConfigs(): Promise<DomainConfig[]> {
-    return sendMessage<DomainConfig[]>({ type: 'GET_DOMAIN_CONFIGS' });
 }
 
 export async function saveDomainConfig(config: DomainConfig): Promise<{ success: boolean }> {
