@@ -14,6 +14,7 @@ import type {
     GlobalSettings as GlobalSettingsType,
 } from '$lib/types';
 import { getCurrentPeriodDate } from '$lib/utils';
+import BackupRestore from './components/BackupRestore.svelte';
 import ConfirmDialog from './components/ConfirmDialog.svelte';
 import DestructiveConfirmDialog from './components/DestructiveConfirmDialog.svelte';
 import DomainCard from './components/DomainCard.svelte';
@@ -233,6 +234,9 @@ async function handleDeleteDomain() {
       <div class="space-y-8">
         <!-- Global Settings -->
         <GlobalSettingsComp {settings} onsave={handleSaveGlobalSettings} />
+
+        <!-- Backup & Restore -->
+        <BackupRestore onimported={loadData} />
 
         <!-- Tracked Domains -->
         <section aria-label="Tracked Domains">
