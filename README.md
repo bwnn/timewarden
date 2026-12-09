@@ -8,7 +8,7 @@ Enforce daily time limits on websites. Take control of your browsing habits.
 
 ## What Is TimeWarden?
 
-TimeWarden is a Manifest V3 browser extension (Firefox-first, Chrome-compatible) that works like iOS Screen Time for your browser. You configure per-domain daily time limits and the extension tracks your active browsing time, warns you as limits approach, and blocks access when time runs out.
+TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS Screen Time for your browser. You configure per-domain daily time limits and the extension tracks your active browsing time, warns you as limits approach, and blocks access when time runs out.
 
 **Core principles:**
 
@@ -28,7 +28,7 @@ TimeWarden is a Manifest V3 browser extension (Firefox-first, Chrome-compatible)
 - **Blocking page** -- a "Time's Up" page showing today's usage stats
 - **Configurable notification rules** -- percentage-based or time-remaining triggers with per-domain overrides and custom messages
 - **Toolbar badge** -- live countdown showing remaining time, pause state, or grace period
-- **Settings lockdown** -- timing fields are locked once a tracking session has started for the current period
+- **Settings lockdown** -- the current day's overrides are locked once a tracking session has started for the current period
 - **Destructive action confirmation** -- disabling a tracked domain requires typing the domain name to confirm
 - **Revert changes** -- undo unsaved edits in settings with a single click
 - **Dashboard** with analytics:
@@ -54,7 +54,7 @@ TimeWarden is a Manifest V3 browser extension (Firefox-first, Chrome-compatible)
 
 ## Prerequisites
 
-- **Node.js** >= 18 (developed on v24)
+- **Node.js** >= 22 (the exact version is pinned in `.node-version`, currently 26)
 - **pnpm** (any recent version; developed on v10)
 
 ## Getting Started
@@ -82,24 +82,27 @@ The built extension is output to the `dist/` directory.
 2. Click **Load Temporary Add-on...**
 3. Select any file inside the `dist/` directory (e.g. `dist/manifest.json`)
 
-### Loading in Chrome
-
-1. Open `chrome://extensions`
-2. Enable **Developer mode**
-3. Click **Load unpacked**
-4. Select the `dist/` directory
-
-> **Note:** Chrome uses the `chrome.*` namespace. TimeWarden is written against the `browser.*` API. A polyfill like `webextension-polyfill` may be needed for full Chrome compatibility -- this has not been thoroughly tested.
-
 ## Scripts
 
 | Command | Description |
 |---------|-------------|
 | `pnpm run dev` | Build in watch mode for development |
 | `pnpm run build` | Production build to `dist/` |
+| `pnpm test` | Run the unit tests once with Vitest |
+| `pnpm run check` | Lint, typecheck, run Svelte checks and tests |
+| `pnpm run lint` | Lint and format-check the repository with Biome |
+| `pnpm run lint:ext` | Validate the built extension with `web-ext lint` |
 | `pnpm run bundle:firefox` | Build and package into an unsigned `.zip` for Firefox |
 | `pnpm run typecheck` | Run TypeScript type checking |
 | `pnpm run svelte-check` | Run Svelte-specific validation |
+
+## Development
+
+`pnpm test` runs the Vitest unit tests once (`pnpm run test:watch` watches). The tests live next to the code as `src/**/*.test.ts` and only cover pure helpers, because modules that touch `browser.*` at import time cannot run under Node.
+
+`pnpm run check` is the quick local gate: it applies Biome fixes, typechecks, runs `svelte-check`, and runs the tests.
+
+CI runs on every push to `main` and on every pull request (`.github/workflows/ci.yml`): lint, typecheck, `svelte-check`, tests, build, and `web-ext lint`. Node comes from `.node-version` (currently 26), so use the same version locally.
 
 ## Project Structure
 
@@ -166,14 +169,16 @@ The release workflow signs the extension via the [AMO API](https://addons-server
 
 ### Creating a release
 
-Push a version tag:
+1. Bump the version in **both** `manifest.json` and `package.json` (they must match).
+2. Commit the version bump.
+3. Tag the commit and push the tag:
 
 ```bash
 git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The GitHub Actions workflow will build the extension, sign it via AMO as an unlisted extension, and attach the signed `.xpi` to a new release.
+The GitHub Actions workflow runs the same lint, typecheck, Svelte check, test, build and `web-ext lint` steps as CI, then signs the extension via AMO as an unlisted extension and attaches the signed `.xpi` to a new release.
 
 ### Local bundling (unsigned)
 
@@ -187,7 +192,6 @@ pnpm run bundle:firefox
 ## Known Limitations
 
 - **No data migration** -- upgrading from an older storage format (minutes-based) requires clearing extension data
-- **Chrome compatibility** -- uses `browser.*` namespace throughout; Chrome support is untested and may require a polyfill
 - **Badge staleness** -- the toolbar badge can be up to 30 seconds stale between tab events
 - **No keyboard shortcut** for pause/resume
 - **Not published** -- the extension is not on any extension store; install via GitHub Releases or load from source
