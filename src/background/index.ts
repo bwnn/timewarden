@@ -20,6 +20,15 @@ import type { BlockedStatusResponse, Message } from '$lib/types';
 /** Alarm name for periodic badge text refresh */
 const BADGE_REFRESH_ALARM = 'badge-refresh';
 
+/**
+ * storage.session key guarding visit recovery. Firefox unloads idle event
+ * pages and reloads them on the next event, so initialization runs many times
+ * per browser session. Counting every open tab as a visit each time would
+ * inflate visit counts; this flag makes it happen once per browser session
+ * (storage.session is cleared on browser restart).
+ */
+const VISITS_RECOVERED_KEY = 'visitsRecoveredThisSession';
+
 import { getCurrentPeriodDate } from '$lib/utils';
 import {
     enforceExistingBlocks,
@@ -138,8 +147,10 @@ async function runInitialization(): Promise<void> {
     // 5. Refresh the tracked domains cache
     await refreshTrackedDomains();
 
-    // 6. Recover tab state from all open tabs (count visits on startup)
-    await recoverTabState(true);
+    // 6. Recover tab state from all open tabs. Visits are counted only once
+    //    per browser session: event-page unloads re-run this initialization,
+    //    and counting every open tab again would inflate visit counts.
+    await recoverTabState(await shouldCountRecoveredVisits());
 
     // 7. Check for missed resets (browser may have been closed during a reset)
     await checkMissedResets();
@@ -160,6 +171,25 @@ async function runInitialization(): Promise<void> {
     updateBadge().catch((err) => console.error('[TimeWarden] Initial badge update error:', err));
 
     console.log('[TimeWarden] Background initialized');
+}
+
+/**
+ * Whether this initialization should count open tabs as visits.
+ *
+ * Returns true at most once per browser session. Anything unexpected
+ * (missing/unavailable storage.session) means "don't count" — an inflated
+ * visit count is worse than a missed one.
+ */
+async function shouldCountRecoveredVisits(): Promise<boolean> {
+    try {
+        const stored = await browser.storage.session.get(VISITS_RECOVERED_KEY);
+        if (stored[VISITS_RECOVERED_KEY]) return false;
+        await browser.storage.session.set({ [VISITS_RECOVERED_KEY]: true });
+        return true;
+    } catch (err) {
+        console.warn('[TimeWarden] Session storage unavailable, not counting visits:', err);
+        return false;
+    }
 }
 
 /**
