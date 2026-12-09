@@ -15,16 +15,24 @@
  */
 
 import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
-import type { DayOfWeek, NotificationRule, StatusResponse } from '$lib/types';
-import { formatBadgeText, getCurrentPeriodDate, getEffectiveLimit } from '$lib/utils';
+import type { NotificationRule, PersistedPauseState, StatusResponse } from '$lib/types';
+import {
+    formatBadgeText,
+    getCurrentPeriodDate,
+    getDayOfWeekForDate,
+    getEffectiveLimit,
+} from '$lib/utils';
 import { getGraceRemainingSeconds, isDomainInGracePeriod, startGracePeriod } from './block-manager';
 import { notifyCustomRule } from './notification-manager';
+import { chargeablePauseSeconds, resolveRestoredPause } from './runtime-state';
 import {
     getDomainConfig,
     getDomainConfigs,
     getDomainUsage,
     getGlobalSettings,
     getOrCreateDomainUsage,
+    getRuntimeState,
+    setPersistedPauseState,
     updateDomainUsage,
 } from './storage-manager';
 import {
@@ -37,24 +45,20 @@ import {
 } from './tab-tracker';
 
 // ============================================================
-// Pause State (runtime-only — does NOT persist across restart)
+// Pause State (mirrored to storage.local `runtimeState.pauses`)
 // ============================================================
 
 /** Alarm prefix for pause-end alarms */
 const PAUSE_ALARM_PREFIX = 'pause-end-';
 
-/** Per-domain pause state */
-interface PauseState {
-    /** Timestamp (ms) when pause started */
-    pausedAt: number;
-    /** Pause seconds already consumed in this period BEFORE this pause */
-    previousPausedSeconds: number;
-    /** Total pause allowance for this domain in seconds */
-    allowanceSeconds: number;
-}
-
-/** Maps domain -> pause state. Only present while actively paused. */
-const pausedDomains = new Map<string, PauseState>();
+/**
+ * Maps domain -> pause state. Only present while actively paused.
+ *
+ * This is a cache of the persisted `runtimeState.pauses` entry: Firefox may
+ * unload the event page mid-pause, so `restorePauseState()` rebuilds it on
+ * startup. Both copies are written/cleared together.
+ */
+const pausedDomains = new Map<string, PersistedPauseState>();
 
 // ============================================================
 // Serialized Reevaluation Queue
@@ -163,6 +167,23 @@ function shouldTrackDomain(domain: string): 'focused' | 'audible' | false {
 // ============================================================
 
 /**
+ * Run the limit-reached flow: stop any tracking and start the grace period
+ * (which eventually blocks). Shared by the limit alarm and by the
+ * start/stop checks so a reached limit can never be skipped.
+ *
+ * Guards against double-starting grace, so it is safe to call repeatedly.
+ */
+async function enforceLimitReached(domain: string): Promise<void> {
+    const tracking = activeTracking.get(domain);
+    if (tracking?.startedAt) {
+        await stopTracking(domain);
+    }
+    if (!isDomainInGracePeriod(domain)) {
+        await startGracePeriod(domain);
+    }
+}
+
+/**
  * Start tracking a domain: set timestamp, record session, schedule alarms.
  */
 async function startTracking(domain: string, reason: 'focused' | 'audible'): Promise<void> {
@@ -178,6 +199,15 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
 
     // If already blocked or in grace period, don't start tracking
     if (usage.blocked || isDomainInGracePeriod(domain)) {
+        return;
+    }
+
+    // Usage can already be at/over the limit when tracking restarts — e.g.
+    // tracking stopped in the window between reaching the limit and the alarm
+    // firing, or the alarm was lost across an event-page restart. Enforce the
+    // limit instead of starting a new (untracked) session.
+    if (usage.timeSpentSeconds >= usage.limitSeconds) {
+        await enforceLimitReached(domain);
         return;
     }
 
@@ -228,6 +258,7 @@ async function stopTracking(domain: string): Promise<void> {
     const date = getCurrentPeriodDate(config, settings.resetTime);
 
     // Accumulate time and end session in storage
+    let reachedLimit = false;
     await updateDomainUsage(domain, date, (u) => {
         u.timeSpentSeconds += elapsed;
 
@@ -240,11 +271,18 @@ async function stopTracking(domain: string): Promise<void> {
             lastSession.durationSeconds += elapsed;
         }
 
+        reachedLimit = !u.blocked && u.timeSpentSeconds >= u.limitSeconds;
         return u;
     });
 
     // Clear threshold alarms
     await clearTrackingAlarms(domain);
+
+    // The limit may have been crossing during this session without the limit
+    // alarm firing (e.g. it was cleared by this stop). Never lose the block.
+    if (reachedLimit && !isDomainInGracePeriod(domain)) {
+        await startGracePeriod(domain);
+    }
 
     console.log(`[TimeWarden] Stopped tracking ${domain} (+${elapsed.toFixed(1)}s)`);
 }
@@ -364,6 +402,42 @@ async function clearTrackingAlarms(domain: string): Promise<void> {
     await Promise.all(toClear);
 }
 
+/**
+ * Clear and rebuild the threshold alarms of a domain that is currently being
+ * tracked, using its current usage (stored time + in-flight elapsed time).
+ *
+ * Called when notification rules change so already-tracked domains pick up
+ * the new thresholds immediately. The limit comes from the period snapshot.
+ */
+export async function rescheduleTrackingAlarms(domain: string): Promise<void> {
+    const tracking = activeTracking.get(domain);
+    if (!tracking || tracking.startedAt == null) return;
+
+    const config = await getDomainConfig(domain);
+    if (!config?.enabled) {
+        // Domain was disabled/removed while tracked — drop its stale alarms.
+        await clearTrackingAlarms(domain);
+        return;
+    }
+
+    const settings = await getGlobalSettings();
+    const date = getCurrentPeriodDate(config, settings.resetTime);
+    const usage = await getDomainUsage(domain, date);
+    if (!usage) return;
+
+    // In-flight time since the last flush/start has not been persisted yet,
+    // but the alarms are scheduled against real elapsed usage.
+    const elapsed = Math.max(0, (Date.now() - tracking.startedAt) / 1000);
+
+    await clearTrackingAlarms(domain);
+    await scheduleTrackingAlarms(
+        domain,
+        usage.timeSpentSeconds + elapsed,
+        usage.limitSeconds,
+        usage.notifications,
+    );
+}
+
 // ============================================================
 // Alarm Handlers (dispatched from index.ts)
 // ============================================================
@@ -438,14 +512,9 @@ async function handleLimitAlarmImpl(alarmName: string): Promise<void> {
 
     console.log(`[TimeWarden] Limit reached for ${domain}`);
 
-    // Stop tracking — accumulate remaining time
-    const tracking = activeTracking.get(domain);
-    if (tracking?.startedAt) {
-        await stopTracking(domain);
-    }
-
-    // Start the grace period (which eventually blocks)
-    await startGracePeriod(domain);
+    // Stop tracking — accumulate remaining time — then start the grace period
+    // (which eventually blocks).
+    await enforceLimitReached(domain);
 }
 
 // ============================================================
@@ -478,7 +547,7 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
     }
 
     const limitSeconds =
-        usage?.limitSeconds ?? getEffectiveLimit(config, String(new Date().getDay()) as DayOfWeek);
+        usage?.limitSeconds ?? getEffectiveLimit(config, getDayOfWeekForDate(date));
     const timeRemainingSeconds = Math.max(0, limitSeconds - timeSpentSeconds);
 
     // Compute pause state
@@ -589,6 +658,19 @@ export async function persistAllTracking(): Promise<void> {
 }
 
 /**
+ * Epoch ms of the last completed flush of active tracking data.
+ * The badge-refresh alarm calls flushActiveTracking every 30 seconds
+ * (`periodInMinutes: 0.5`), so at most ~30s of tracked time can be lost if
+ * the event page is killed before `runtime.onSuspend` runs.
+ */
+let lastFlushAt = 0;
+
+/** Timestamp (ms) of the last completed flush — for diagnostics. */
+export function getLastFlushAt(): number {
+    return lastFlushAt;
+}
+
+/**
  * Schedule a flush of active tracking data into the serialized queue.
  *
  * Must be serialized because flushActiveTrackingImpl modifies tracking.startedAt
@@ -646,6 +728,8 @@ async function flushActiveTrackingImpl(): Promise<void> {
         // Reset startedAt so the next flush/stop doesn't double-count
         tracking.startedAt = now;
     }
+
+    lastFlushAt = now;
 }
 
 // ============================================================
@@ -692,17 +776,18 @@ export async function togglePause(domain: string): Promise<{
 
     if (pauseState) {
         // Currently paused → RESUME
-        const pauseElapsed = (Date.now() - pauseState.pausedAt) / 1000;
+        const pauseElapsed = chargeablePauseSeconds(pauseState, Date.now());
 
-        // Record paused time to storage
-        await updateDomainUsage(domain, date, (u) => {
+        // Record paused time against the period the pause belongs to
+        await updateDomainUsage(domain, pauseState.periodDate, (u) => {
             u.pausedSeconds += pauseElapsed;
             return u;
         });
 
-        // Clear pause state and alarm
+        // Clear pause state, its alarm, and its persisted copy
         pausedDomains.delete(domain);
         await browser.alarms.clear(`${PAUSE_ALARM_PREFIX}${domain}`);
+        await setPersistedPauseState(domain, null);
 
         // Trigger reevaluation to potentially restart tracking
         scheduleReevaluation();
@@ -729,18 +814,27 @@ export async function togglePause(domain: string): Promise<{
         const tracking = activeTracking.get(domain);
         if (tracking?.startedAt) {
             await stopTracking(domain);
+            // Stopping may have hit the limit and started grace — pausing then
+            // would be meaningless, and the domain is about to be blocked.
+            if (isDomainInGracePeriod(domain)) {
+                return { success: false, isPaused: false, pauseRemainingSeconds: 0 };
+            }
         }
 
-        // Record pause state
-        pausedDomains.set(domain, {
+        // Record pause state (in memory and in storage.local so it survives
+        // an event-page unload)
+        const newPauseState: PersistedPauseState = {
             pausedAt: Date.now(),
             previousPausedSeconds: pausedSecondsUsed,
             allowanceSeconds,
-        });
+            periodDate: date,
+        };
+        pausedDomains.set(domain, newPauseState);
+        await setPersistedPauseState(domain, newPauseState);
 
         // Schedule alarm for when allowance runs out
         browser.alarms.create(`${PAUSE_ALARM_PREFIX}${domain}`, {
-            when: Date.now() + remainingAllowance * 1000,
+            when: newPauseState.pausedAt + remainingAllowance * 1000,
         });
 
         console.log(
@@ -756,29 +850,77 @@ export async function togglePause(domain: string): Promise<{
 }
 
 /**
+ * Restore pauses from storage.local after an event-page restart.
+ *
+ * Must run before re-evaluating domains so a still-active pause keeps the
+ * domain paused, and an expired allowance still gets charged.
+ */
+export async function restorePauseState(nowMs: number = Date.now()): Promise<void> {
+    const runtime = await getRuntimeState();
+    const pauses = runtime.pauses ?? {};
+
+    for (const [domain, pauseState] of Object.entries(pauses)) {
+        const resolution = resolveRestoredPause(pauseState, nowMs);
+
+        if (resolution.action === 'end') {
+            if (resolution.chargeSeconds > 0) {
+                await updateDomainUsage(domain, pauseState.periodDate, (u) => {
+                    u.pausedSeconds += resolution.chargeSeconds;
+                    return u;
+                });
+            }
+            pausedDomains.delete(domain);
+            await setPersistedPauseState(domain, null);
+            console.log(
+                `[TimeWarden] Restored expired pause for ${domain} (+${resolution.chargeSeconds.toFixed(0)}s charged)`,
+            );
+            continue;
+        }
+
+        pausedDomains.set(domain, pauseState);
+
+        // Recreate the pause-end alarm if it was lost with the page.
+        const alarmName = `${PAUSE_ALARM_PREFIX}${domain}`;
+        const existing = await browser.alarms.get(alarmName);
+        if (!existing || existing.scheduledTime !== resolution.alarmAt) {
+            browser.alarms.create(alarmName, { when: resolution.alarmAt });
+        }
+
+        console.log(`[TimeWarden] Restored active pause for ${domain}`);
+    }
+}
+
+/**
  * Handle a pause-end alarm — pause allowance exhausted.
  * Resume tracking automatically.
+ *
+ * Falls back to the persisted pause state when the in-memory map is empty
+ * (e.g. the alarm fired before/without a restore).
  */
 export async function handlePauseEndAlarm(alarmName: string): Promise<void> {
     const domain = alarmName.slice(PAUSE_ALARM_PREFIX.length);
-    const pauseState = pausedDomains.get(domain);
+
+    let pauseState = pausedDomains.get(domain);
+    if (!pauseState) {
+        const runtime = await getRuntimeState();
+        pauseState = runtime.pauses?.[domain];
+    }
     if (!pauseState) return;
 
-    const pauseElapsed = (Date.now() - pauseState.pausedAt) / 1000;
+    // Charge at most the remaining allowance — an alarm may fire late.
+    const pausedSeconds = chargeablePauseSeconds(pauseState, Date.now());
 
-    // Record paused time to storage
-    const config = await getDomainConfig(domain);
-    if (config) {
-        const settings = await getGlobalSettings();
-        const date = getCurrentPeriodDate(config, settings.resetTime);
-        await updateDomainUsage(domain, date, (u) => {
-            u.pausedSeconds += pauseElapsed;
+    if (pausedSeconds > 0) {
+        await updateDomainUsage(domain, pauseState.periodDate, (u) => {
+            u.pausedSeconds += pausedSeconds;
             return u;
         });
     }
 
-    // Clear pause state
+    // Clear pause state, alarm, and persisted copy
     pausedDomains.delete(domain);
+    await browser.alarms.clear(`${PAUSE_ALARM_PREFIX}${domain}`);
+    await setPersistedPauseState(domain, null);
 
     // Trigger reevaluation to restart tracking
     scheduleReevaluation();

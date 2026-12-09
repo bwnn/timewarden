@@ -9,8 +9,10 @@
  * - Provide runtime grace state queries
  *
  * Key design:
- * - `graceEndsAt` is runtime-only (Map<string, number>). NOT persisted.
- *   If the service worker restarts during grace, block triggers immediately.
+ * - `graceEndsAt` is mirrored to storage.local `runtimeState.grace` so an
+ *   event-page restart during grace restores the remaining time instead of
+ *   silently dropping the pending block. `restoreGraceState()` applies it on
+ *   startup: an already-expired grace blocks immediately.
  * - Blocking is persisted via `DomainUsage.blocked` in storage (survives restarts).
  */
 
@@ -22,15 +24,20 @@ import {
     getDomainConfig,
     getGlobalSettings,
     getOrCreateDomainUsage,
+    getRuntimeState,
+    setPersistedGraceEnd,
     updateDomainUsage,
 } from './storage-manager';
 import { activeTracking, getCachedTrackedDomains, tabDomainMap } from './tab-tracker';
 
 // ============================================================
-// Runtime Grace Period State (NOT persisted)
+// Runtime Grace Period State (mirrored to storage.local)
 // ============================================================
 
-/** Maps domain -> timestamp (ms) when grace period ends */
+/**
+ * Maps domain -> timestamp (ms) when grace period ends.
+ * Mirrored to `runtimeState.grace` so it survives an event-page restart.
+ */
 const graceEndsAt = new Map<string, number>();
 
 /** Grace period alarm prefix */
@@ -56,6 +63,10 @@ function getBlockedPageUrl(domain: string): string {
  * 4. Send notification
  */
 export async function startGracePeriod(domain: string): Promise<void> {
+    // Already counting down — never double-start (also prevents loops when the
+    // limit-reached flow is re-entered).
+    if (isDomainInGracePeriod(domain)) return;
+
     const settings = await getGlobalSettings();
     const gracePeriodSeconds = settings.gracePeriodSeconds;
 
@@ -65,9 +76,10 @@ export async function startGracePeriod(domain: string): Promise<void> {
         return;
     }
 
-    // Record grace end time
+    // Record grace end time (memory + storage.local)
     const endsAt = Date.now() + gracePeriodSeconds * 1000;
     graceEndsAt.set(domain, endsAt);
+    await setPersistedGraceEnd(domain, endsAt);
 
     // Schedule alarm for when grace period ends
     browser.alarms.create(`${GRACE_ALARM_PREFIX}${domain}`, {
@@ -81,12 +93,43 @@ export async function startGracePeriod(domain: string): Promise<void> {
 }
 
 /**
+ * Restore grace periods from storage.local after an event-page restart.
+ *
+ * Must run before tab recovery/reevaluation:
+ * - expired grace blocks immediately;
+ * - otherwise the remaining grace is restored and its alarm re-created.
+ */
+export async function restoreGraceState(nowMs: number = Date.now()): Promise<void> {
+    const runtime = await getRuntimeState();
+    const grace = runtime.grace ?? {};
+
+    for (const [domain, endsAt] of Object.entries(grace)) {
+        if (nowMs >= endsAt) {
+            console.log(`[TimeWarden] Restored expired grace for ${domain} — blocking now`);
+            await blockDomain(domain);
+            continue;
+        }
+
+        graceEndsAt.set(domain, endsAt);
+
+        const alarmName = `${GRACE_ALARM_PREFIX}${domain}`;
+        const existing = await browser.alarms.get(alarmName);
+        if (!existing || existing.scheduledTime !== endsAt) {
+            browser.alarms.create(alarmName, { when: endsAt });
+        }
+
+        console.log(`[TimeWarden] Restored grace period for ${domain}`);
+    }
+}
+
+/**
  * Handle grace period end alarm.
  * Block the domain and redirect all its tabs.
  */
 export async function handleGraceEndAlarm(alarmName: string): Promise<void> {
     const domain = alarmName.slice(GRACE_ALARM_PREFIX.length);
     graceEndsAt.delete(domain);
+    await setPersistedGraceEnd(domain, null);
     await blockDomain(domain);
 }
 
@@ -105,6 +148,11 @@ export function isGraceEndAlarm(alarmName: string): boolean {
  * Block a domain: mark as blocked in storage, redirect all tabs.
  */
 export async function blockDomain(domain: string): Promise<void> {
+    // Clear grace state first so a removed/disabled domain cannot leave a
+    // stale persisted grace entry behind.
+    graceEndsAt.delete(domain);
+    await setPersistedGraceEnd(domain, null);
+
     // Mark as blocked in storage
     const config = await getDomainConfig(domain);
     if (!config) return;
@@ -117,9 +165,6 @@ export async function blockDomain(domain: string): Promise<void> {
         u.blockedAt = new Date().toISOString();
         return u;
     });
-
-    // Clear grace state
-    graceEndsAt.delete(domain);
 
     // Redirect all open tabs of this domain to the blocked page
     await redirectDomainTabs(domain);
