@@ -104,6 +104,24 @@ function enqueue(fn: () => Promise<void>): void {
     });
 }
 
+/**
+ * Stop tracking a domain through the serialized queue and wait for it.
+ * Use this from code outside the queue (e.g. alarm handlers) so the stop
+ * cannot interleave with a flush and count the same elapsed time twice.
+ */
+export function stopTrackingSerialized(domain: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+        enqueue(async () => {
+            try {
+                await stopTracking(domain);
+                resolve();
+            } catch (err) {
+                reject(err);
+            }
+        });
+    });
+}
+
 // ============================================================
 // Central State Machine
 // ============================================================

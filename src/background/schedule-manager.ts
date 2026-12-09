@@ -16,7 +16,7 @@ import { domainForScheduleAlarm, isScheduleAlarm, scheduleAlarmName } from '$lib
 import { isInBlockWindow, nextScheduleBoundary } from '$lib/schedule';
 import { redirectDomainTabs } from './block-manager';
 import { getDomainConfig, getDomainConfigs } from './storage-manager';
-import { scheduleReevaluation, stopTracking } from './timer-engine';
+import { scheduleReevaluation, stopTrackingSerialized } from './timer-engine';
 
 /**
  * Point a site's schedule alarm at its next window boundary, or clear it when
@@ -83,7 +83,7 @@ export async function handleScheduleAlarm(
 
     const state = isInBlockWindow(config.blockSchedules ?? [], now);
     if (state.active) {
-        await stopTracking(rule);
+        await stopTrackingSerialized(rule);
         await redirectDomainTabs(rule);
         console.log(
             `[TimeWarden] Scheduled block started for ${rule} (until ${state.endsAt.toLocaleString()})`,
