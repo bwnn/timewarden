@@ -23,6 +23,7 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 - **Per-domain daily time limits** with second-level precision
 - **Site rules** -- limit a whole site, a `www` host only, every subdomain, or a URL path prefix (see below)
 - **Day-of-week overrides** -- set different limits for weekdays vs. weekends (or any individual day)
+- **Blocked hours** -- per-site scheduled blocks (for example weekdays 09:00-17:00) that apply regardless of remaining time
 - **Configurable reset times** -- choose when each domain's daily counter resets
 - **Pause functionality** -- pause tracking with a configurable daily pause allowance
 - **Grace period** -- a final warning window before hard-blocking a domain
@@ -73,6 +74,24 @@ Two semantics rules apply:
    only `youtube.com/shorts` is blocked, `youtube.com/watch` stays allowed.
    Grace periods work the same way: a URL in its own rule's grace period is
    still blocked if another matching rule is blocked.
+
+### Blocked hours
+
+Each site can have up to ten recurring blocked-hours windows. A window selects
+one or more weekdays and a start and end time in local time, for example
+"weekdays 09:00-17:00". While a window is active the site is blocked no matter
+how much daily time is left, and browsing inside it is not tracked, so it never
+eats into the daily limit.
+
+A window whose end is earlier than its start crosses midnight: it starts on the
+listed day and ends on the following day. Overlapping and back-to-back windows
+become one continuous block. Windows follow the local clock across daylight
+saving changes.
+
+Unlike a reached daily limit, entering a blocked window is immediate -- there is
+no grace period. When the window ends the site becomes available again (subject
+to its daily limit), and the blocked page offers a "Continue to site" link back
+to where you were.
 
 ## Tech Stack
 
@@ -154,6 +173,7 @@ timewarden/
     │   ├── types.ts           # All shared TypeScript interfaces
     │   ├── constants.ts       # Defaults, limits, alarm prefixes
     │   ├── utils.ts           # Time formatting, date helpers
+    │   ├── schedule.ts        # Blocked-hours window resolution (DST-safe)
     │   ├── domain-matcher.ts  # Site rule patterns and most-specific matching
     │   ├── messaging.ts       # Typed message helpers
     │   └── theme.ts           # Dark mode management
@@ -163,6 +183,7 @@ timewarden/
     │   ├── tab-tracker.ts     # Tab lifecycle + shared state
     │   ├── timer-engine.ts    # Core tracking state machine
     │   ├── reset-manager.ts   # Per-domain reset scheduling
+    │   ├── schedule-manager.ts # Blocked-hours boundary alarms
     │   ├── notification-manager.ts
     │   └── block-manager.ts   # Grace period + blocking
     ├── entrypoints/           # HTML entry points for each UI page
