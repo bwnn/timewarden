@@ -233,19 +233,19 @@ function formatTotalTime(seconds: number): string {
         <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
           <div class="text-sm text-gray-500 dark:text-gray-400">Total Time Tracked</div>
           <div class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">{formatTotalTime(totalTimeSeconds)}</div>
-          <div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">in {range === '7d' ? '7' : range === '14d' ? '14' : '30'} days</div>
+          <div class="text-xs text-gray-500 mt-0.5">in {range === '7d' ? '7' : range === '14d' ? '14' : '30'} days</div>
         </div>
         <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
           <div class="text-sm text-gray-500 dark:text-gray-400">Most Used Domain</div>
           <div class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">{mostUsedDomain?.domain ?? '--'}</div>
           {#if mostUsedDomain}
-            <div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{formatTotalTime(mostUsedDomain.totalSeconds)}</div>
+            <div class="text-xs text-gray-500 mt-0.5">{formatTotalTime(mostUsedDomain.totalSeconds)}</div>
           {/if}
         </div>
         <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
           <div class="text-sm text-gray-500 dark:text-gray-400">Times Blocked</div>
           <div class="text-2xl font-bold {domainsAtLimit > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'} mt-1">{domainsAtLimit}</div>
-          <div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">domain-day blocks</div>
+          <div class="text-xs text-gray-500 mt-0.5">domain-day blocks</div>
         </div>
       </div>
 
@@ -277,7 +277,7 @@ function formatTotalTime(seconds: number): string {
       </div>
 
       <!-- Footer -->
-      <div class="mt-12 pb-8 text-center text-xs text-gray-400 dark:text-gray-500">
+      <div class="mt-12 pb-8 text-center text-xs text-gray-600 dark:text-gray-500">
         Data covers up to 30 days. Oldest entries are pruned automatically.
       </div>
     {/if}

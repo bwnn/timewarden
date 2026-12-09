@@ -61,7 +61,7 @@ let rangeLabel = $derived(range === '7d' ? '7 days' : range === '14d' ? '14 days
                 {#if agg.daysBlocked > 0}
                   <span class="text-red-600 dark:text-red-400 font-medium">{agg.daysBlocked}</span>
                 {:else}
-                  <span class="text-gray-400 dark:text-gray-500">0</span>
+                  <span class="text-gray-500">0</span>
                 {/if}
               </td>
             </tr>

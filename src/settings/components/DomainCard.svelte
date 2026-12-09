@@ -28,7 +28,7 @@ let { config, isSelected, ontoggle, onselect, ondelete }: Props = $props();
   <div class="flex items-center gap-3 flex-1 min-w-0">
     <!-- Chevron -->
     <svg
-      class="w-4 h-4 shrink-0 text-gray-400 dark:text-gray-500 transition-transform duration-200 {isSelected ? 'rotate-90' : ''}"
+      class="w-4 h-4 shrink-0 text-gray-500 transition-transform duration-200 {isSelected ? 'rotate-90' : ''}"
       fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"
     >
       <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
@@ -38,7 +38,7 @@ let { config, isSelected, ontoggle, onselect, ondelete }: Props = $props();
       <span class="text-xs text-gray-500 dark:text-gray-400">
         {formatLimitSeconds(config.dailyLimitSeconds)}/day
         {#if !config.enabled}
-          <span class="text-gray-400 dark:text-gray-500"> &middot; Disabled</span>
+          <span class="text-gray-500"> &middot; Disabled</span>
         {/if}
       </span>
     </div>

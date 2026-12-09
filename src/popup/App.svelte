@@ -213,7 +213,7 @@ onDestroy(() => {
       </div>
     {:else}
       <div class="px-4 py-4 text-center">
-        <span class="text-xs text-gray-400 dark:text-gray-500">No domains configured yet.</span>
+        <span class="text-xs text-gray-500">No domains configured yet.</span>
         <button
           type="button"
           class="block mx-auto mt-2 text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"

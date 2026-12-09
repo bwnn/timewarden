@@ -103,7 +103,7 @@ let peakHour = $derived.by(() => {
                 style="height: {count > 0 ? Math.max(4, (count / maxHourBlocks) * 100) : 0}%; background-color: {count > 0 ? `rgba(239, 68, 68, ${0.3 + 0.7 * (count / maxHourBlocks)})` : 'var(--bar-empty, #f3f4f6)'}"
               ></div>
               {#if hour % 3 === 0}
-                <span class="text-xs text-gray-400 dark:text-gray-500" style="font-size: 9px">{formatHour(hour)}</span>
+                <span class="text-xs text-gray-500" style="font-size: 9px">{formatHour(hour)}</span>
               {/if}
             </div>
           {/each}

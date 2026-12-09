@@ -300,7 +300,7 @@ async function handleSave() {
                  focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
         />
         <span class="text-sm text-gray-500 dark:text-gray-400">s</span>
-        <span class="text-xs text-gray-400 dark:text-gray-500 ml-2">
+        <span class="text-xs text-gray-500 ml-2">
           ({formatLimitSeconds(config.dailyLimitSeconds)})
         </span>
       </div>
@@ -340,7 +340,7 @@ async function handleSave() {
               />
               <span class="text-sm text-gray-700 dark:text-gray-300">
                 Use global default
-                <span class="text-gray-400 dark:text-gray-500">({globalResetTime})</span>
+                <span class="text-gray-500">({globalResetTime})</span>
               </span>
             </label>
             <label class="flex items-center gap-2 cursor-pointer">
@@ -383,7 +383,7 @@ async function handleSave() {
             />
             <span class="text-sm text-gray-500 dark:text-gray-400">minutes per day</span>
           </div>
-          <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">Maximum time you can pause tracking per day</p>
+          <p class="text-xs text-gray-500 mt-1">Maximum time you can pause tracking per day</p>
         </div>
 
         <!-- Day Overrides -->

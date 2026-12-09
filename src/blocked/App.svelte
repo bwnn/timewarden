@@ -109,7 +109,7 @@ function openDashboard(): void {
 <main class="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center p-4">
   {#if loading}
     <div class="text-center" role="status" aria-label="Loading">
-      <div class="text-gray-400 dark:text-gray-500 text-lg">Loading...</div>
+      <div class="text-gray-600 text-lg">Loading...</div>
     </div>
   {:else if error}
     <div class="text-center" role="alert">
@@ -197,7 +197,7 @@ function openDashboard(): void {
       </div>
 
       <!-- Subtle footer -->
-      <p class="text-center text-xs text-gray-400 dark:text-gray-500 mt-6">
+      <p class="text-center text-xs text-gray-600 mt-6">
         TimeWarden
       </p>
     </div>

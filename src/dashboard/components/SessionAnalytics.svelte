@@ -74,7 +74,7 @@ function formatHour(hour: number): string {
                   style="height: {count > 0 ? Math.max(4, (count / maxDaySessions) * 100) : 0}%"
                 ></div>
               </div>
-              <span class="text-xs text-gray-400 dark:text-gray-500">{dayNames[i]}</span>
+              <span class="text-xs text-gray-500">{dayNames[i]}</span>
             </div>
           {/each}
         </div>
@@ -91,7 +91,7 @@ function formatHour(hour: number): string {
                 style="height: {count > 0 ? Math.max(4, (count / maxHourSessions) * 100) : 0}%; background-color: {count > 0 ? `rgba(59, 130, 246, ${0.3 + 0.7 * (count / maxHourSessions)})` : 'var(--bar-empty, #f3f4f6)'}"
               ></div>
               {#if hour % 3 === 0}
-                <span class="text-xs text-gray-400 dark:text-gray-500" style="font-size: 9px">{formatHour(hour)}</span>
+                <span class="text-xs text-gray-500" style="font-size: 9px">{formatHour(hour)}</span>
               {/if}
             </div>
           {/each}

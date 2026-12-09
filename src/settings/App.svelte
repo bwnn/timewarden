@@ -269,7 +269,7 @@ async function handleDeleteDomain() {
           {#if domains.length === 0 && !showAddForm}
             <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-8 text-center">
               <p class="text-gray-500 dark:text-gray-400 text-sm">No domains being tracked yet.</p>
-              <p class="text-gray-400 dark:text-gray-500 text-xs mt-1">Click "Add Domain" to start tracking a website.</p>
+              <p class="text-gray-500 text-xs mt-1">Click "Add Domain" to start tracking a website.</p>
             </div>
           {:else}
             <div class="space-y-2" role="list" aria-label="Configured domains">
