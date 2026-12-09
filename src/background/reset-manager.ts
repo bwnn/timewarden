@@ -33,7 +33,7 @@ import { activeTracking } from './tab-tracker';
  */
 export async function scheduleNextReset(domain: string): Promise<void> {
     const config = await getDomainConfig(domain);
-    if (!config || !config.enabled) {
+    if (!config?.enabled) {
         // Clear any existing alarm for disabled/removed domains
         await browser.alarms.clear(`${ALARM_PREFIX.RESET}${domain}`);
         return;

@@ -171,7 +171,7 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
 
     // Get config — if domain was disabled or removed, bail
     const config = await getDomainConfig(domain);
-    if (!config || !config.enabled) return;
+    if (!config?.enabled) return;
 
     const settings = await getGlobalSettings();
     const { usage } = await getOrCreateDomainUsage(config, settings);
@@ -212,7 +212,7 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
  */
 async function stopTracking(domain: string): Promise<void> {
     const tracking = activeTracking.get(domain);
-    if (!tracking || !tracking.startedAt) return;
+    if (!tracking?.startedAt) return;
 
     const elapsed = (Date.now() - tracking.startedAt) / 1000;
 
@@ -271,7 +271,7 @@ export function handleVisit(domain: string): void {
  */
 async function handleVisitImpl(domain: string): Promise<void> {
     const config = await getDomainConfig(domain);
-    if (!config || !config.enabled) return;
+    if (!config?.enabled) return;
 
     const settings = await getGlobalSettings();
     // getOrCreateDomainUsage ensures the usage entry exists
@@ -672,7 +672,7 @@ export async function togglePause(domain: string): Promise<{
     pauseRemainingSeconds: number;
 }> {
     const config = await getDomainConfig(domain);
-    if (!config || !config.enabled) {
+    if (!config?.enabled) {
         return { success: false, isPaused: false, pauseRemainingSeconds: 0 };
     }
 
@@ -688,9 +688,10 @@ export async function togglePause(domain: string): Promise<{
     const pausedSecondsUsed = usage?.pausedSeconds ?? 0;
     const allowanceSeconds = config.pauseAllowanceSeconds;
 
-    if (pausedDomains.has(domain)) {
+    const pauseState = pausedDomains.get(domain);
+
+    if (pauseState) {
         // Currently paused → RESUME
-        const pauseState = pausedDomains.get(domain)!;
         const pauseElapsed = (Date.now() - pauseState.pausedAt) / 1000;
 
         // Record paused time to storage
