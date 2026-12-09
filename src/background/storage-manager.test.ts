@@ -123,7 +123,7 @@ describe('storage mutex', () => {
                 allowanceSeconds: 300,
                 periodDate: '2026-01-15',
             }),
-            setPersistedGraceEnd('b.example', 2_000_000),
+            setPersistedGraceEnd('b.example', { endsAt: 2_000_000, periodDate: '2026-01-15' }),
             setPersistedPauseState('c.example', {
                 pausedAt: 1500,
                 previousPausedSeconds: 10,
@@ -134,7 +134,9 @@ describe('storage mutex', () => {
 
         const runtime = await getRuntimeState();
         expect(Object.keys(runtime.pauses ?? {}).sort()).toEqual(['a.example', 'c.example']);
-        expect(runtime.grace).toEqual({ 'b.example': 2_000_000 });
+        expect(runtime.grace).toEqual({
+            'b.example': { endsAt: 2_000_000, periodDate: '2026-01-15' },
+        });
     });
 
     it('clears one pause without disturbing another', async () => {

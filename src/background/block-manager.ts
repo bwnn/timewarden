@@ -9,16 +9,20 @@
  * - Provide runtime grace state queries
  *
  * Key design:
- * - `graceEndsAt` is mirrored to storage.local `runtimeState.grace` so an
- *   event-page restart during grace restores the remaining time instead of
- *   silently dropping the pending block. `restoreGraceState()` applies it on
- *   startup: an already-expired grace blocks immediately.
+ * - `activeGrace` is mirrored to storage.local `runtimeState.grace` together
+ *   with the period date it belongs to, so an event-page restart during grace
+ *   restores the remaining time instead of silently dropping the pending
+ *   block. `restoreGraceState()` applies it on startup: an already-expired
+ *   grace blocks the period it was started in, never a period that began
+ *   after a reset.
  * - Blocking is persisted via `DomainUsage.blocked` in storage (survives restarts).
  */
 
 import { matchDomain } from '$lib/domain-matcher';
+import type { PersistedGraceState } from '$lib/types';
 import { getCurrentPeriodDate } from '$lib/utils';
 import { notifyGracePeriodStarting } from './notification-manager';
+import { normalizePersistedGrace, shouldRedirectForGrace } from './runtime-state';
 import {
     getBlockedDomains,
     getDomainConfig,
@@ -35,10 +39,12 @@ import { activeTracking, getCachedTrackedDomains, tabDomainMap } from './tab-tra
 // ============================================================
 
 /**
- * Maps domain -> timestamp (ms) when grace period ends.
- * Mirrored to `runtimeState.grace` so it survives an event-page restart.
+ * Maps domain -> active grace period (end timestamp + the period date it was
+ * started in). Mirrored to `runtimeState.grace` so it survives an event-page
+ * restart; the period date ensures a grace that spans a reset cannot block the
+ * new period.
  */
-const graceEndsAt = new Map<string, number>();
+const activeGrace = new Map<string, PersistedGraceState>();
 
 /** Grace period alarm prefix */
 const GRACE_ALARM_PREFIX = 'grace-end-';
@@ -76,61 +82,103 @@ export async function startGracePeriod(domain: string): Promise<void> {
         return;
     }
 
-    // Record grace end time (memory + storage.local)
-    const endsAt = Date.now() + gracePeriodSeconds * 1000;
-    graceEndsAt.set(domain, endsAt);
-    await setPersistedGraceEnd(domain, endsAt);
+    const config = await getDomainConfig(domain);
+    if (!config) return;
+
+    // Record grace end time and the period it belongs to (memory + storage.local)
+    const grace: PersistedGraceState = {
+        endsAt: Date.now() + gracePeriodSeconds * 1000,
+        periodDate: getCurrentPeriodDate(config, settings.resetTime),
+    };
+    activeGrace.set(domain, grace);
+    await setPersistedGraceEnd(domain, grace);
 
     // Schedule alarm for when grace period ends
     browser.alarms.create(`${GRACE_ALARM_PREFIX}${domain}`, {
-        when: endsAt,
+        when: grace.endsAt,
     });
 
     // Notify user
     await notifyGracePeriodStarting(domain, gracePeriodSeconds);
 
-    console.log(`[TimeWarden] Grace period started for ${domain} (${gracePeriodSeconds}s)`);
+    console.log(
+        `[TimeWarden] Grace period started for ${domain} (${gracePeriodSeconds}s, period ${grace.periodDate})`,
+    );
 }
 
 /**
  * Restore grace periods from storage.local after an event-page restart.
  *
  * Must run before tab recovery/reevaluation:
- * - expired grace blocks immediately;
+ * - expired grace blocks immediately — but only the period it was started in;
+ *   a grace that expired after a reset must not block the fresh period;
  * - otherwise the remaining grace is restored and its alarm re-created.
  */
 export async function restoreGraceState(nowMs: number = Date.now()): Promise<void> {
     const runtime = await getRuntimeState();
-    const grace = runtime.grace ?? {};
+    const persisted = normalizePersistedGrace(runtime.grace);
 
-    for (const [domain, endsAt] of Object.entries(grace)) {
-        if (nowMs >= endsAt) {
+    // Drop entries we could not restore (legacy bare timestamps, corrupt
+    // values) so they do not linger in storage across restarts.
+    for (const domain of Object.keys(runtime.grace ?? {})) {
+        if (!persisted.has(domain)) {
+            await setPersistedGraceEnd(domain, null);
+        }
+    }
+
+    for (const [domain, grace] of persisted) {
+        if (nowMs >= grace.endsAt) {
             console.log(`[TimeWarden] Restored expired grace for ${domain} — blocking now`);
-            await blockDomain(domain);
+            await blockDomain(domain, grace.periodDate);
             continue;
         }
 
-        graceEndsAt.set(domain, endsAt);
+        activeGrace.set(domain, grace);
 
         const alarmName = `${GRACE_ALARM_PREFIX}${domain}`;
         const existing = await browser.alarms.get(alarmName);
-        if (!existing || existing.scheduledTime !== endsAt) {
-            browser.alarms.create(alarmName, { when: endsAt });
+        if (!existing || existing.scheduledTime !== grace.endsAt) {
+            browser.alarms.create(alarmName, { when: grace.endsAt });
         }
 
-        console.log(`[TimeWarden] Restored grace period for ${domain}`);
+        console.log(
+            `[TimeWarden] Restored grace period for ${domain} (period ${grace.periodDate})`,
+        );
     }
 }
 
 /**
  * Handle grace period end alarm.
- * Block the domain and redirect all its tabs.
+ * Block the period the grace was started in — which is the current period
+ * unless a reset happened in between.
  */
 export async function handleGraceEndAlarm(alarmName: string): Promise<void> {
     const domain = alarmName.slice(GRACE_ALARM_PREFIX.length);
-    graceEndsAt.delete(domain);
+    const grace = activeGrace.get(domain);
+    activeGrace.delete(domain);
     await setPersistedGraceEnd(domain, null);
-    await blockDomain(domain);
+    await blockDomain(domain, grace?.periodDate);
+}
+
+/**
+ * Cancel an active grace period for a domain: drop the in-memory entry, its
+ * alarm, and its persisted copy. Called when the domain's period resets, so a
+ * stale grace cannot block the new period.
+ */
+export async function cancelGracePeriod(domain: string): Promise<void> {
+    const hadGrace = activeGrace.delete(domain);
+    await browser.alarms.clear(`${GRACE_ALARM_PREFIX}${domain}`);
+    await setPersistedGraceEnd(domain, null);
+    if (hadGrace) {
+        console.log(`[TimeWarden] Cancelled grace period for ${domain}`);
+    }
+}
+
+/**
+ * Get the period date of a domain's active grace period, if any.
+ */
+export function getGracePeriodDate(domain: string): string | undefined {
+    return activeGrace.get(domain)?.periodDate;
 }
 
 /**
@@ -146,11 +194,16 @@ export function isGraceEndAlarm(alarmName: string): boolean {
 
 /**
  * Block a domain: mark as blocked in storage, redirect all tabs.
+ *
+ * `periodDate` attributes the block to the period the grace was started in.
+ * If that period has already reset, only the old period is marked blocked (for
+ * stats accuracy) — the current period is left alone and no tab is redirected.
+ * Without `periodDate`, the domain's current period is blocked as before.
  */
-export async function blockDomain(domain: string): Promise<void> {
+export async function blockDomain(domain: string, periodDate?: string): Promise<void> {
     // Clear grace state first so a removed/disabled domain cannot leave a
     // stale persisted grace entry behind.
-    graceEndsAt.delete(domain);
+    activeGrace.delete(domain);
     await setPersistedGraceEnd(domain, null);
 
     // Mark as blocked in storage
@@ -158,13 +211,22 @@ export async function blockDomain(domain: string): Promise<void> {
     if (!config) return;
 
     const settings = await getGlobalSettings();
-    const date = getCurrentPeriodDate(config, settings.resetTime);
+    const currentPeriodDate = getCurrentPeriodDate(config, settings.resetTime);
+    const redirect = periodDate == null || shouldRedirectForGrace(periodDate, currentPeriodDate);
+    const targetDate = redirect ? currentPeriodDate : periodDate;
 
-    await updateDomainUsage(domain, date, (u) => {
+    await updateDomainUsage(domain, targetDate, (u) => {
         u.blocked = true;
         u.blockedAt = new Date().toISOString();
         return u;
     });
+
+    if (!redirect) {
+        console.log(
+            `[TimeWarden] Grace for ${domain} ended after its period (${periodDate}) — marked that period only`,
+        );
+        return;
+    }
 
     // Redirect all open tabs of this domain to the blocked page
     await redirectDomainTabs(domain);
@@ -230,7 +292,7 @@ export async function checkNavigationBlock(_tabId: number, url: string): Promise
     if (!domain) return null;
 
     // Check if domain is in grace period — allow navigation during grace
-    if (graceEndsAt.has(domain)) return null;
+    if (isDomainInGracePeriod(domain)) return null;
 
     // Check if domain is blocked
     const config = await getDomainConfig(domain);
@@ -319,11 +381,11 @@ export async function enforceExistingBlocks(): Promise<void> {
  * Check if a domain is currently in its grace period.
  */
 export function isDomainInGracePeriod(domain: string): boolean {
-    const endsAt = graceEndsAt.get(domain);
-    if (!endsAt) return false;
-    if (Date.now() >= endsAt) {
+    const grace = activeGrace.get(domain);
+    if (!grace) return false;
+    if (Date.now() >= grace.endsAt) {
         // Grace expired but alarm hasn't fired yet — clean up
-        graceEndsAt.delete(domain);
+        activeGrace.delete(domain);
         return false;
     }
     return true;
@@ -333,8 +395,8 @@ export function isDomainInGracePeriod(domain: string): boolean {
  * Get remaining grace period seconds for a domain (0 if not in grace).
  */
 export function getGraceRemainingSeconds(domain: string): number {
-    const endsAt = graceEndsAt.get(domain);
-    if (!endsAt) return 0;
-    const remaining = (endsAt - Date.now()) / 1000;
+    const grace = activeGrace.get(domain);
+    if (!grace) return 0;
+    const remaining = (grace.endsAt - Date.now()) / 1000;
     return Math.max(0, Math.floor(remaining));
 }

@@ -15,6 +15,7 @@ import type {
     DomainConfig,
     DomainUsage,
     GlobalSettings,
+    PersistedGraceState,
     PersistedPauseState,
     RuntimeState,
     StorageSchema,
@@ -158,18 +159,21 @@ export function setPersistedPauseState(
 }
 
 /**
- * Persist (or clear, when `endsAt` is null) a domain's grace-period end.
+ * Persist (or clear, when `grace` is null) a domain's grace-period state.
  */
-export function setPersistedGraceEnd(domain: string, endsAt: number | null): Promise<void> {
+export function setPersistedGraceEnd(
+    domain: string,
+    grace: PersistedGraceState | null,
+): Promise<void> {
     return withStorageMutex(async () => {
         const runtime = await getRuntimeState();
-        const grace = { ...(runtime.grace ?? {}) };
-        if (endsAt != null) {
-            grace[domain] = endsAt;
+        const entries = { ...(runtime.grace ?? {}) };
+        if (grace) {
+            entries[domain] = grace;
         } else {
-            delete grace[domain];
+            delete entries[domain];
         }
-        await saveStorage({ runtimeState: { ...runtime, grace } });
+        await saveStorage({ runtimeState: { ...runtime, grace: entries } });
     });
 }
 

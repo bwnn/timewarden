@@ -1,0 +1,243 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DomainConfig, DomainUsage, GlobalSettings } from '$lib/types';
+
+type StorageData = Record<string, unknown>;
+
+const storageData: StorageData = {};
+
+const fakeStorage = {
+    async get(keys?: string | string[] | null): Promise<StorageData> {
+        await Promise.resolve();
+        if (keys == null) return structuredClone(storageData);
+        const list = Array.isArray(keys) ? keys : [keys];
+        const result: StorageData = {};
+        for (const key of list) {
+            if (key in storageData) result[key] = structuredClone(storageData[key]);
+        }
+        return result;
+    },
+    async set(items: StorageData): Promise<void> {
+        await Promise.resolve();
+        for (const [key, value] of Object.entries(items)) {
+            storageData[key] = structuredClone(value);
+        }
+    },
+    async remove(keys: string | string[]): Promise<void> {
+        for (const key of Array.isArray(keys) ? keys : [keys]) delete storageData[key];
+    },
+    async clear(): Promise<void> {
+        for (const key of Object.keys(storageData)) delete storageData[key];
+    },
+};
+
+/** Alarms recorded by the fake browser API, name -> scheduled time. */
+const alarms = new Map<string, number>();
+
+/** Tabs redirected by `browser.tabs.update`. */
+let redirectedTabs: Array<{ tabId: number; url: string }> = [];
+
+(globalThis as unknown as { browser: unknown }).browser = {
+    storage: { local: fakeStorage },
+    runtime: { getURL: (path: string) => `moz-extension://test/${path}` },
+    alarms: {
+        create(name: string, info: { when?: number }) {
+            alarms.set(name, info.when ?? Date.now());
+        },
+        async clear(name: string): Promise<boolean> {
+            return alarms.delete(name);
+        },
+        async get(name: string) {
+            const scheduledTime = alarms.get(name);
+            return scheduledTime === undefined ? undefined : { name, scheduledTime };
+        },
+        async getAll() {
+            return [...alarms].map(([name, scheduledTime]) => ({ name, scheduledTime }));
+        },
+        onAlarm: { addListener() {} },
+    },
+    tabs: {
+        async query(): Promise<unknown[]> {
+            return [];
+        },
+        async update(tabId: number, props: { url?: string }): Promise<void> {
+            redirectedTabs.push({ tabId, url: String(props.url) });
+        },
+        onUpdated: { addListener() {} },
+        onActivated: { addListener() {} },
+        onRemoved: { addListener() {} },
+    },
+    windows: {
+        WINDOW_ID_NONE: -1,
+        async getAll(): Promise<unknown[]> {
+            return [];
+        },
+        onFocusChanged: { addListener() {} },
+    },
+    idle: {
+        async queryState(): Promise<string> {
+            return 'active';
+        },
+        onStateChanged: { addListener() {} },
+        setDetectionInterval() {},
+    },
+    notifications: {
+        async create(): Promise<string> {
+            return 'notification-id';
+        },
+        async clear(): Promise<boolean> {
+            return true;
+        },
+        onClicked: { addListener() {} },
+    },
+};
+
+const { blockDomain, cancelGracePeriod, handleGraceEndAlarm, restoreGraceState, startGracePeriod } =
+    await import('./block-manager');
+const { getRuntimeState } = await import('./storage-manager');
+const { tabDomainMap } = await import('./tab-tracker');
+
+const DOMAIN = 'example.com';
+
+function makeConfig(overrides: Partial<DomainConfig> = {}): DomainConfig {
+    return {
+        domain: DOMAIN,
+        dailyLimitSeconds: 1800,
+        enabled: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        pauseAllowanceSeconds: 300,
+        resetTime: '00:00',
+        dayOverrides: {},
+        useGlobalNotifications: true,
+        ...overrides,
+    };
+}
+
+function makeUsage(overrides: Partial<DomainUsage> = {}): DomainUsage {
+    return {
+        domain: DOMAIN,
+        timeSpentSeconds: 1800,
+        visitCount: 3,
+        sessions: [],
+        pausedSeconds: 0,
+        limitSeconds: 1800,
+        resetTime: '00:00',
+        notifications: {},
+        blocked: false,
+        blockedAt: null,
+        ...overrides,
+    };
+}
+
+const settings: GlobalSettings = {
+    resetTime: '00:00',
+    notificationsEnabled: true,
+    gracePeriodSeconds: 60,
+    theme: 'system',
+    notificationRules: [],
+};
+
+/** Seed two consecutive periods: 2026-01-15 (old) and 2026-01-16 (current). */
+function seedPeriods(): void {
+    storageData.domains = [makeConfig()];
+    storageData.settings = { ...settings };
+    storageData.usage = [
+        { date: '2026-01-15', domains: [makeUsage()] },
+        { date: '2026-01-16', domains: [makeUsage()] },
+    ];
+}
+
+function usageFor(date: string): DomainUsage {
+    const usage = storageData.usage as Array<{ date: string; domains: DomainUsage[] }>;
+    const daily = usage.find((d) => d.date === date);
+    return daily?.domains.find((d) => d.domain === DOMAIN) as DomainUsage;
+}
+
+beforeEach(() => {
+    for (const key of Object.keys(storageData)) delete storageData[key];
+    alarms.clear();
+    redirectedTabs = [];
+    tabDomainMap.clear();
+    vi.useFakeTimers();
+});
+
+afterEach(async () => {
+    await cancelGracePeriod(DOMAIN);
+    vi.useRealTimers();
+});
+
+describe('blockDomain', () => {
+    it('blocks and redirects the current period when no period date is given', async () => {
+        seedPeriods();
+        tabDomainMap.set(7, DOMAIN);
+        vi.setSystemTime(new Date(2026, 0, 16, 9, 0));
+
+        await blockDomain(DOMAIN);
+
+        expect(usageFor('2026-01-16').blocked).toBe(true);
+        expect(usageFor('2026-01-15').blocked).toBe(false);
+        expect(redirectedTabs).toEqual([
+            { tabId: 7, url: `moz-extension://test/blocked.html?domain=${DOMAIN}` },
+        ]);
+    });
+
+    it('marks only the old period when the grace belongs to a period that reset', async () => {
+        seedPeriods();
+        tabDomainMap.set(7, DOMAIN);
+        vi.setSystemTime(new Date(2026, 0, 16, 9, 0));
+
+        await blockDomain(DOMAIN, '2026-01-15');
+
+        expect(usageFor('2026-01-15').blocked).toBe(true);
+        expect(usageFor('2026-01-16').blocked).toBe(false);
+        expect(redirectedTabs).toEqual([]);
+    });
+});
+
+describe('grace periods and resets', () => {
+    it('does not block the new period when a grace spans the reset', async () => {
+        seedPeriods();
+
+        // 23:59:30 on Jan 15 with a 60s grace ending at 00:00:30 on Jan 16
+        vi.setSystemTime(new Date(2026, 0, 15, 23, 59, 30));
+        await startGracePeriod(DOMAIN);
+        expect(alarms.has(`grace-end-${DOMAIN}`)).toBe(true);
+
+        vi.setSystemTime(new Date(2026, 0, 16, 0, 0, 31));
+        await handleGraceEndAlarm(`grace-end-${DOMAIN}`);
+
+        expect(usageFor('2026-01-15').blocked).toBe(true);
+        expect(usageFor('2026-01-16').blocked).toBe(false);
+        expect(redirectedTabs).toEqual([]);
+        // The alarm fired, so it is gone and its persisted entry is cleared.
+        expect((await getRuntimeState()).grace).toEqual({});
+    });
+
+    it('restores an expired grace into the period it was started in only', async () => {
+        seedPeriods();
+        vi.setSystemTime(new Date(2026, 0, 16, 8, 0));
+        storageData.runtimeState = {
+            grace: { [DOMAIN]: { endsAt: Date.now() - 1000, periodDate: '2026-01-15' } },
+        };
+
+        await restoreGraceState();
+
+        expect(usageFor('2026-01-15').blocked).toBe(true);
+        expect(usageFor('2026-01-16').blocked).toBe(false);
+        expect(redirectedTabs).toEqual([]);
+    });
+
+    it('drops legacy bare-timestamp grace entries instead of blocking', async () => {
+        seedPeriods();
+        // A legacy entry has no known period date; blocking would be a guess.
+        storageData.runtimeState = { grace: { [DOMAIN]: 1_000_000 } };
+        vi.setSystemTime(new Date(2026, 0, 16, 8, 0));
+
+        await restoreGraceState();
+
+        expect(usageFor('2026-01-15').blocked).toBe(false);
+        expect(usageFor('2026-01-16').blocked).toBe(false);
+        expect(redirectedTabs).toEqual([]);
+        const runtime = storageData.runtimeState as { grace?: Record<string, unknown> };
+        expect(runtime.grace?.[DOMAIN]).toBeUndefined();
+    });
+});

@@ -141,14 +141,31 @@ export interface PersistedPauseState {
 }
 
 /**
+ * Grace-period bookkeeping for a single domain.
+ * Persisted in storage.local so an event-page restart during grace does not
+ * lose the pending block — and so the block can be attributed to the period
+ * the grace was started in, not whichever period is current when it ends.
+ */
+export interface PersistedGraceState {
+    /** Timestamp (ms) when the grace period ends */
+    endsAt: number;
+    /** Period date ("YYYY-MM-DD") the grace period was started in */
+    periodDate: string;
+}
+
+/**
  * Transient state that must survive an event-page restart.
  * Stored in storage.local under the top-level `runtimeState` key.
  */
 export interface RuntimeState {
     /** domain -> pause state, present only while paused */
     pauses?: Record<string, PersistedPauseState>;
-    /** domain -> timestamp (ms) when its grace period ends */
-    grace?: Record<string, number>;
+    /**
+     * domain -> grace state, present only while counting down.
+     * Older versions stored a bare timestamp here; those legacy entries have no
+     * known period date and are dropped when grace is restored.
+     */
+    grace?: Record<string, PersistedGraceState | number>;
 }
 
 // ============================================================

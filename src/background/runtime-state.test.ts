@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { PersistedPauseState } from '$lib/types';
-import { chargeablePauseSeconds, resolveRestoredPause } from './runtime-state';
+import {
+    chargeablePauseSeconds,
+    normalizePersistedGrace,
+    resolveRestoredPause,
+    shouldRedirectForGrace,
+} from './runtime-state';
 
 function makePause(overrides: Partial<PersistedPauseState> = {}): PersistedPauseState {
     return {
@@ -61,5 +66,55 @@ describe('chargeablePauseSeconds', () => {
         expect(chargeablePauseSeconds(pause, pause.pausedAt + 30_000)).toBe(30);
         expect(chargeablePauseSeconds(pause, pause.pausedAt + 999_000)).toBe(240);
         expect(chargeablePauseSeconds(makePause({ previousPausedSeconds: 300 }), 0)).toBe(0);
+    });
+});
+
+describe('shouldRedirectForGrace', () => {
+    it('redirects when the grace still belongs to the current period', () => {
+        expect(shouldRedirectForGrace('2026-01-15', '2026-01-15')).toBe(true);
+    });
+
+    it('does not redirect when the period reset during the grace', () => {
+        expect(shouldRedirectForGrace('2026-01-15', '2026-01-16')).toBe(false);
+    });
+});
+
+describe('normalizePersistedGrace', () => {
+    it('keeps entries that carry a period date', () => {
+        const normalized = normalizePersistedGrace({
+            'a.example': { endsAt: 2_000_000, periodDate: '2026-01-15' },
+        });
+
+        expect([...normalized]).toEqual([
+            ['a.example', { endsAt: 2_000_000, periodDate: '2026-01-15' }],
+        ]);
+    });
+
+    it('drops legacy bare-timestamp entries, whose period date is unknown', () => {
+        const normalized = normalizePersistedGrace({
+            'legacy.example': 2_000_000,
+            'ok.example': { endsAt: 3_000_000, periodDate: '2026-01-16' },
+        });
+
+        expect([...normalized.keys()]).toEqual(['ok.example']);
+    });
+
+    it('drops entries with a missing or unusable period date', () => {
+        const normalized = normalizePersistedGrace({
+            'no-date.example': { endsAt: 2_000_000 },
+            'empty-date.example': { endsAt: 2_000_000, periodDate: '' },
+            'nan-ends.example': { endsAt: Number.NaN, periodDate: '2026-01-15' },
+            'null.example': null,
+            'string.example': 'nope',
+        });
+
+        expect(normalized.size).toBe(0);
+    });
+
+    it('tolerates a missing or corrupt record', () => {
+        expect(normalizePersistedGrace(undefined).size).toBe(0);
+        expect(normalizePersistedGrace(null).size).toBe(0);
+        expect(normalizePersistedGrace([1, 2, 3]).size).toBe(0);
+        expect(normalizePersistedGrace('nope').size).toBe(0);
     });
 });

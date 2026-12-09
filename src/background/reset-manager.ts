@@ -14,6 +14,7 @@
 import { ALARM_PREFIX } from '$lib/constants';
 import type { DayOfWeek, DomainConfig } from '$lib/types';
 import { getCurrentPeriodDate, getEffectiveResetTime, parseTimeString } from '$lib/utils';
+import { cancelGracePeriod, getGracePeriodDate } from './block-manager';
 import {
     getDomainConfig,
     getDomainConfigs,
@@ -148,6 +149,10 @@ export async function handleResetAlarm(domain: string, onReevaluate: () => void)
         }
     }
 
+    // The new period starts now — a grace period started before the reset
+    // belongs to the old period and must not carry its block into this one.
+    await cancelGracePeriod(domain);
+
     // Schedule the next reset
     await scheduleNextReset(domain);
 
@@ -178,6 +183,17 @@ export async function checkMissedResets(): Promise<void> {
         if (!config.enabled) continue;
 
         const currentDate = getCurrentPeriodDate(config, storage.settings.resetTime);
+
+        // A grace period restored from storage may belong to a period that
+        // ended while the browser was closed. Its block must not land on the
+        // new period, so cancel it before the new period starts tracking.
+        const gracePeriodDate = getGracePeriodDate(config.domain);
+        if (gracePeriodDate !== undefined && gracePeriodDate !== currentDate) {
+            await cancelGracePeriod(config.domain);
+            console.log(
+                `[TimeWarden] Cancelled grace for ${config.domain} (period ${gracePeriodDate} ended)`,
+            );
+        }
 
         // Check if there's a usage entry from a previous period that's still marked as blocked
         // With the period change, the domain should no longer be blocked in the new period
