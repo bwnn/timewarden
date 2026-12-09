@@ -53,7 +53,7 @@ export default defineConfig({
         emptyOutDir: true,
         target: 'es2022',
         minify: false, // Easier debugging for extension review
-        rollupOptions: {
+        rolldownOptions: {
             input: {
                 popup: resolve(__dirname, 'src/entrypoints/popup.html'),
                 settings: resolve(__dirname, 'src/entrypoints/settings.html'),
