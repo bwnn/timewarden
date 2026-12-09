@@ -145,6 +145,11 @@ describe('matchingRules / matchRule', () => {
         expect(matches('example.com', 'https://example.com.evil.test/')).toBe(false);
     });
 
+    it('matches path prefixes case-insensitively', () => {
+        expect(matches('reddit.com/r/askreddit', 'https://www.reddit.com/r/AskReddit/')).toBe(true);
+        expect(matches('reddit.com/r/askreddit', 'https://reddit.com/R/ASKREDDIT')).toBe(true);
+    });
+
     it('matches a www pattern only against that host', () => {
         expect(matches('www.example.com', 'https://www.example.com/')).toBe(true);
         expect(matches('www.example.com', 'https://example.com/')).toBe(false);
@@ -183,10 +188,6 @@ describe('matchingRules / matchRule', () => {
         expect(matches('*.example.com/path', 'https://a.b.example.com/path/x')).toBe(true);
         expect(matches('*.example.com/path', 'https://a.example.com/pathological')).toBe(false);
         expect(matches('*.example.com/path', 'https://a.example.com/other')).toBe(false);
-    });
-
-    it('treats URL paths as case-sensitive', () => {
-        expect(matches('example.com/shorts', 'https://example.com/Shorts')).toBe(false);
     });
 
     it('matches URLs whose host is uppercase', () => {

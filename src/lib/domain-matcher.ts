@@ -248,7 +248,9 @@ export function matchingRules(url: string, patterns: readonly string[]): string[
     }
 
     const hostname = parsedUrl.hostname;
-    const pathname = parsedUrl.pathname;
+    // Patterns are normalized to lowercase, so compare paths case-insensitively
+    // (e.g. `reddit.com/r/askreddit` must match `/r/AskReddit`).
+    const pathname = parsedUrl.pathname.toLowerCase();
 
     const matches: Array<{ pattern: string; rule: RulePattern }> = [];
     for (const pattern of patterns) {
