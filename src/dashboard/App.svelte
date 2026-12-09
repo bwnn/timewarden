@@ -2,7 +2,7 @@
 import { onDestroy, onMount } from 'svelte';
 import { getDashboardData, getSettings } from '$lib/messaging';
 import { initTheme } from '$lib/theme';
-import type { DailyUsage } from '$lib/types';
+import type { DailyUsage, DomainConfig } from '$lib/types';
 import BehavioralInsights from './components/BehavioralInsights.svelte';
 import BlockingStats from './components/BlockingStats.svelte';
 
@@ -20,6 +20,7 @@ import {
     computeSessionAnalytics,
     fillDateGaps,
     filterByRange,
+    getRangeAnchorDate,
     getTodayUsage,
     getUniqueDomains,
 } from './dashboard-utils';
@@ -38,6 +39,9 @@ let pollInterval: ReturnType<typeof setInterval> | null = null;
 
 // Raw data from background
 let allUsage = $state<DailyUsage[]>([]);
+// Needed to resolve each domain's current period date ("today")
+let domainConfigs = $state<DomainConfig[]>([]);
+let globalResetTime = $state('00:00');
 
 // Active section for scroll-based navigation
 let activeSection = $state('overview');
@@ -46,16 +50,17 @@ let activeSection = $state('overview');
 // Derived data
 // ============================================================
 
-let filteredUsage = $derived(filterByRange(allUsage, range));
+let filteredUsage = $derived(filterByRange(allUsage, range, domainConfigs, globalResetTime));
 let todayData = $derived.by((): DaySummary | null => {
-    const today = getTodayUsage(allUsage);
+    const today = getTodayUsage(allUsage, domainConfigs, globalResetTime);
     if (!today) return null;
     const summaries = buildDaySummaries([today]);
     return summaries[0] ?? null;
 });
 
 let daySummaries = $derived(buildDaySummaries(filteredUsage));
-let filledDays = $derived(fillDateGaps(daySummaries, range));
+let rangeAnchorDate = $derived(getRangeAnchorDate(domainConfigs, globalResetTime));
+let filledDays = $derived(fillDateGaps(daySummaries, range, rangeAnchorDate));
 let chartDomains = $derived(getUniqueDomains(filteredUsage));
 let domainAggregates = $derived(aggregateByDomain(filteredUsage));
 let sessionData = $derived(computeSessionAnalytics(filteredUsage));
@@ -87,6 +92,8 @@ async function loadData() {
         error = null;
         const data = await getDashboardData(range);
         allUsage = data.usage;
+        domainConfigs = data.domains;
+        globalResetTime = data.settings.resetTime;
     } catch (err) {
         error = err instanceof Error ? err.message : 'Failed to load dashboard data';
     } finally {
@@ -104,6 +111,8 @@ async function silentRefresh() {
     try {
         const data = await getDashboardData(range);
         allUsage = data.usage;
+        domainConfigs = data.domains;
+        globalResetTime = data.settings.resetTime;
     } catch {
         // Silently ignore — next poll will retry
     }

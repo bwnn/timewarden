@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DailyUsage, DomainUsage, Session } from '$lib/types';
+import type { DailyUsage, DomainConfig, DomainUsage, Session } from '$lib/types';
 import { formatDate } from '$lib/utils';
 import {
     aggregateByDomain,
@@ -73,9 +73,47 @@ describe('filterByRange', () => {
             daysAgo(29),
         ]);
     });
+
+    it('counts the range back from the newest current period date', () => {
+        // 02:00 with a 04:00 reset -> the newest period date is yesterday
+        const now = new Date(2026, 4, 12, 2, 0, 0);
+        const configs: DomainConfig[] = [
+            {
+                domain: 'a.com',
+                dailyLimitSeconds: 1800,
+                enabled: true,
+                createdAt: '2026-01-01T00:00:00.000Z',
+                pauseAllowanceSeconds: 60,
+                resetTime: '04:00',
+                dayOverrides: {},
+                useGlobalNotifications: true,
+            },
+        ];
+        const usageData: DailyUsage[] = [
+            { date: '2026-05-11', domains: [] }, // current period date
+            { date: '2026-05-04', domains: [] }, // 7 periods back -> dropped
+            { date: '2026-05-05', domains: [] }, // 6 periods back -> kept
+        ];
+
+        expect(filterByRange(usageData, '7d', configs, '00:00', now).map((d) => d.date)).toEqual([
+            '2026-05-11',
+            '2026-05-05',
+        ]);
+    });
 });
 
 describe('getTodayUsage', () => {
+    const config = (domain: string, resetTime: string | null = null): DomainConfig => ({
+        domain,
+        dailyLimitSeconds: 1800,
+        enabled: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        pauseAllowanceSeconds: 60,
+        resetTime,
+        dayOverrides: {},
+        useGlobalNotifications: true,
+    });
+
     it('finds the entry for the current calendar date', () => {
         const today = { date: daysAgo(0), domains: [] };
         expect(getTodayUsage([{ date: daysAgo(1), domains: [] }, today])).toBe(today);
@@ -86,8 +124,68 @@ describe('getTodayUsage', () => {
         expect(getTodayUsage([])).toBeNull();
     });
 
-    // NOTE: possible bug: "today" is the calendar date, not the current
-    // usage period date (which can still be yesterday before the reset time).
+    it('uses each domain period date instead of the calendar date', () => {
+        // 04:00 reset, 02:00 local time -> still in yesterday's period
+        const now = new Date(2026, 4, 12, 2, 0, 0);
+        const periodDate = formatDate(new Date(2026, 4, 11, 12, 0, 0));
+
+        const usageData: DailyUsage[] = [
+            { date: periodDate, domains: [usage('a.com', { timeSpentSeconds: 120 })] },
+            { date: formatDate(now), domains: [usage('a.com', { timeSpentSeconds: 999 })] },
+        ];
+
+        const today = getTodayUsage(usageData, [config('a.com', '04:00')], '00:00', now);
+        expect(today?.date).toBe(periodDate);
+        expect(today?.domains.map((d) => d.timeSpentSeconds)).toEqual([120]);
+    });
+
+    it('merges domains whose periods resolve to different dates', () => {
+        // 02:00: midnight-reset domain is on today's date, 04:00 domain on yesterday's
+        const now = new Date(2026, 4, 12, 2, 0, 0);
+        const yesterday = formatDate(new Date(2026, 4, 11, 12, 0, 0));
+        const today = formatDate(now);
+
+        const usageData: DailyUsage[] = [
+            { date: yesterday, domains: [usage('late.com', { timeSpentSeconds: 10 })] },
+            { date: today, domains: [usage('early.com', { timeSpentSeconds: 20 })] },
+        ];
+
+        const result = getTodayUsage(
+            usageData,
+            [config('early.com'), config('late.com', '04:00')],
+            '00:00',
+            now,
+        );
+
+        expect(result?.domains.map((d) => d.domain)).toEqual(['early.com', 'late.com']);
+    });
+
+    it('only reports configured domains and drops removed ones', () => {
+        const now = new Date(2026, 4, 12, 12, 0, 0);
+        const usageData: DailyUsage[] = [
+            {
+                date: formatDate(now),
+                domains: [usage('kept.com'), usage('removed.com'), usage('kept.com')],
+            },
+        ];
+
+        const result = getTodayUsage(
+            usageData,
+            [config('kept.com'), config('other.com')],
+            '00:00',
+            now,
+        );
+        expect(result?.domains.map((d) => d.domain)).toEqual(['kept.com']);
+    });
+
+    it('returns null when no configured domain has usage in its current period', () => {
+        const now = new Date(2026, 4, 12, 12, 0, 0);
+        const usageData: DailyUsage[] = [
+            { date: formatDate(new Date(2026, 4, 11, 12, 0, 0)), domains: [usage('a.com')] },
+        ];
+
+        expect(getTodayUsage(usageData, [config('a.com')], '00:00', now)).toBeNull();
+    });
 });
 
 describe('buildDaySummaries', () => {
@@ -203,6 +301,12 @@ describe('fillDateGaps', () => {
         expect(fillDateGaps([], '14d')).toHaveLength(14);
         expect(fillDateGaps([], '30d')).toHaveLength(30);
         expect(fillDateGaps([], '30d')[29].date).toBe(daysAgo(0));
+    });
+
+    it('ends the window at the given period date', () => {
+        const filled = fillDateGaps([], '7d', '2026-05-11');
+        expect(filled[0].date).toBe('2026-05-05');
+        expect(filled[6].date).toBe('2026-05-11');
     });
 });
 
