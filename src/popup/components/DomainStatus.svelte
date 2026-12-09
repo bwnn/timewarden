@@ -1,12 +1,12 @@
 <script lang="ts">
-import type { StatusResponse } from '$lib/types';
+import type { PauseToggleResponse, StatusResponse } from '$lib/types';
 import { formatTimePrecise, formatTimeRemaining } from '$lib/utils';
 import PauseButton from './PauseButton.svelte';
 import ProgressBar from './ProgressBar.svelte';
 
 interface Props {
     status: StatusResponse;
-    onpause: () => void;
+    onpause: () => Promise<PauseToggleResponse | null>;
 }
 
 let { status, onpause }: Props = $props();
@@ -109,8 +109,11 @@ let timerTextClass = $derived(
       <PauseButton
         isPaused={status.isPaused}
         pauseRemainingSeconds={status.pauseRemainingSeconds}
+        pauseDelaySeconds={status.pauseDelaySeconds}
+        pausesUsed={status.pausesUsed}
+        maxPauses={status.maxPauses}
         disabled={status.isBlocked}
-        onclick={onpause}
+        {onpause}
       />
     {/if}
   </div>
