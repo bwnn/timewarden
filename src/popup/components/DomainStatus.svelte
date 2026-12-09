@@ -73,7 +73,7 @@ let timerTextClass = $derived(
 <div class="space-y-3" role="region" aria-label="Current domain status for {status.domain}">
   <!-- Domain name + tracking indicator -->
   <div class="flex items-center justify-between">
-    <span class="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{status.domain}</span>
+    <span class="text-sm font-medium font-mono text-gray-900 dark:text-gray-100 truncate">{status.domain}</span>
     <span class="text-xs font-medium {trackingColorClass}" aria-live="polite">{trackingLabel}</span>
   </div>
 

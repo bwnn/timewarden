@@ -1,6 +1,6 @@
 <script lang="ts">
 import { onDestroy, onMount } from 'svelte';
-import { extractHostname } from '$lib/domain-matcher';
+import { matchRule } from '$lib/domain-matcher';
 import { getAllStatus, getSettings, togglePause } from '$lib/messaging';
 import { initTheme } from '$lib/theme';
 import type { StatusResponse } from '$lib/types';
@@ -19,15 +19,15 @@ let pollInterval: ReturnType<typeof setInterval> | null = null;
 let cleanupTheme: (() => void) | null = null;
 
 /**
- * Detect the active tab's hostname via browser.tabs.query.
+ * Detect the active tab's URL via browser.tabs.query.
  * The popup always opens on the currently active tab.
  */
-async function detectCurrentTab(): Promise<string | null> {
+async function detectCurrentTabUrl(): Promise<string | null> {
     try {
         const tabs = await browser.tabs.query({ active: true, currentWindow: true });
         const tab = tabs[0];
         if (tab?.url) {
-            return extractHostname(tab.url);
+            return tab.url;
         }
     } catch {
         // Ignore — may not have permission or tab may be special
@@ -88,24 +88,23 @@ onMount(async () => {
     }
 
     try {
-        // Detect current tab hostname
-        const hostname = await detectCurrentTab();
+        // Detect the current tab URL
+        const url = await detectCurrentTabUrl();
 
-        // Fetch statuses to know which domains are tracked
+        // Fetch statuses to know which site rules are tracked
         const statuses = await getAllStatus();
         allStatuses = statuses;
 
-        // Match current tab against tracked domains using the same rules as
-        // matchDomain(): exact match, plus www. variant for non-www configs
-        if (hostname) {
-            const match = statuses.find((s) => {
-                if (hostname === s.domain) return true;
-                if (!s.domain.startsWith('www.') && hostname === `www.${s.domain}`) return true;
-                return false;
-            });
+        // Match the current tab against tracked site rules using the same
+        // most-specific-first rules as the background tracker.
+        if (url) {
+            const match = matchRule(
+                url,
+                statuses.map((s) => s.domain),
+            );
             if (match) {
-                currentDomain = match.domain;
-                currentStatus = match;
+                currentDomain = match;
+                currentStatus = statuses.find((s) => s.domain === match) ?? null;
             }
         }
 

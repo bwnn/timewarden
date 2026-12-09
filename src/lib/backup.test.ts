@@ -150,7 +150,19 @@ describe('parseBackup', () => {
     });
 
     describe('domain validation', () => {
-        it('rejects an invalid domain name', () => {
+        it('accepts site rule patterns', () => {
+            const backup = parseOk(
+                makeBackup({
+                    data: {
+                        ...makeBackup().data,
+                        domains: [makeDomain({ domain: '*.example.com/shorts' })],
+                    },
+                }),
+            );
+            expect(backup.data.domains[0]?.domain).toBe('*.example.com/shorts');
+        });
+
+        it('rejects an invalid site pattern', () => {
             expect(
                 parseError(
                     makeBackup({
@@ -160,7 +172,7 @@ describe('parseBackup', () => {
                         },
                     }),
                 ),
-            ).toContain('Domain #1 ("https://example.com"): not a valid domain name.');
+            ).toContain('Domain #1 ("https://example.com"): not a valid site pattern.');
         });
 
         it('rejects a daily limit outside 1 second .. 24 hours', () => {
