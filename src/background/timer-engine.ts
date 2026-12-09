@@ -87,7 +87,7 @@ const pausedDomains = new Map<string, PersistedPauseState>();
  *
  * Code already running inside the queue must call the plain functions
  * (`stopTracking`, `flushActiveTrackingImpl`, ...) and must never await
- * `runSerialized`, `stopTrackingSerialized` or `flushActiveTracking`: that
+ * `runSerialized` or `flushActiveTracking`: that
  * would wait on itself and deadlock.
  */
 let reevaluateQueue: Promise<void> = Promise.resolve();
@@ -129,14 +129,6 @@ export function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
             }
         });
     });
-}
-
-/**
- * Stop tracking a domain through the serialized queue and wait for it.
- * Only call from OUTSIDE the queue.
- */
-export function stopTrackingSerialized(domain: string): Promise<void> {
-    return runSerialized(() => stopTracking(domain));
 }
 
 // ============================================================

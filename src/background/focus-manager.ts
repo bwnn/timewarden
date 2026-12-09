@@ -21,7 +21,7 @@ import { getActiveFocus, setActiveFocus } from './focus-state';
 import { normalizeFocusState } from './runtime-state';
 import { getDomainConfigs, getRuntimeState, setPersistedFocusState } from './storage-manager';
 import { activeTracking } from './tab-tracker';
-import { scheduleReevaluation, stopTrackingSerialized, updateBadge } from './timer-engine';
+import { scheduleReevaluation, stopTracking, updateBadge } from './timer-engine';
 
 /**
  * Start a focus session, or extend the running one.
@@ -29,6 +29,9 @@ import { scheduleReevaluation, stopTrackingSerialized, updateBadge } from './tim
  * Extending never shortens the session (see `extendFocus`). Everything is
  * persisted before tabs are touched, so a crash halfway through can never
  * leave tabs blocked by a session storage does not know about.
+ *
+ * Must run inside the timer engine's serialized queue (index.ts dispatches it
+ * through `runSerialized`).
  */
 export async function startFocus(minutes: number): Promise<FocusState> {
     const now = Date.now();
@@ -38,10 +41,10 @@ export async function startFocus(minutes: number): Promise<FocusState> {
     await setPersistedFocusState(focus);
     browser.alarms.create(FOCUS_END_ALARM, { when: focus.endsAt });
 
-    // Stop every tracked rule through the serialized queue so each session's
-    // elapsed time is flushed exactly once before the redirect.
+    // Stop every tracked rule (we are inside the serialized queue) so each
+    // session's elapsed time is flushed exactly once before the redirect.
     for (const domain of [...activeTracking.keys()]) {
-        await stopTrackingSerialized(domain);
+        await stopTracking(domain);
     }
 
     // Redirect every open tab matching any enabled rule.
@@ -65,6 +68,8 @@ export async function startFocus(minutes: number): Promise<FocusState> {
 /**
  * End the focus session: clear memory, storage and the alarm, then let normal
  * reevaluation resume tracking where appropriate.
+ *
+ * Must run inside the timer engine's serialized queue.
  */
 export async function endFocus(): Promise<void> {
     const hadFocus = getActiveFocus() !== null;

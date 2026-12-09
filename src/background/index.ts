@@ -479,7 +479,7 @@ browser.runtime.onMessage.addListener(
                     // Restored state must exist before extending; the focus
                     // manager clamps the requested duration itself.
                     await initialize();
-                    const focus = await startFocus(message.minutes);
+                    const focus = await runSerialized(() => startFocus(message.minutes));
                     const response: FocusStateResponse = {
                         active: true,
                         endsAt: new Date(focus.endsAt).toISOString(),
@@ -490,7 +490,7 @@ browser.runtime.onMessage.addListener(
             case 'END_FOCUS':
                 return safeHandler(async () => {
                     await initialize();
-                    await endFocus();
+                    await runSerialized(() => endFocus());
                     return { success: true };
                 });
 
@@ -626,7 +626,9 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
             console.error('[TimeWarden] Grace end alarm error:', err),
         );
     } else if (isFocusEndAlarm(name)) {
-        endFocus().catch((err) => console.error('[TimeWarden] Focus end alarm error:', err));
+        runSerialized(() => endFocus()).catch((err) =>
+            console.error('[TimeWarden] Focus end alarm error:', err),
+        );
     } else if (name.startsWith(ALARM_PREFIX.NOTIFY_RULE)) {
         handleNotificationAlarm(name).catch((err) =>
             console.error('[TimeWarden] Notification alarm error:', err),
