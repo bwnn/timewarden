@@ -105,6 +105,7 @@ const {
     startGracePeriod,
 } = await import('./block-manager');
 const { getRuntimeState } = await import('./storage-manager');
+const { setActiveFocus } = await import('./focus-state');
 const { tabDomainMap } = await import('./tab-tracker');
 
 const DOMAIN = 'example.com';
@@ -177,6 +178,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+    setActiveFocus(null);
     await cancelGracePeriod(DOMAIN);
     vi.useRealTimers();
 });
@@ -341,6 +343,65 @@ describe('getRuleBlockState', () => {
             until: new Date(2026, 0, 17, 0, 0).toISOString(),
         });
     });
+
+    it('reports a focus block for an enabled rule until focus ends', async () => {
+        seedWithWindows([]);
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        setActiveFocus({
+            startedAt: Date.now(),
+            endsAt: new Date(2026, 0, 16, 10, 25).getTime(),
+        });
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'focus',
+            until: new Date(2026, 0, 16, 10, 25).toISOString(),
+        });
+    });
+
+    it('keeps schedule above focus', async () => {
+        seedWithWindows([{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }]);
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        setActiveFocus({
+            startedAt: Date.now(),
+            endsAt: new Date(2026, 0, 16, 10, 25).getTime(),
+        });
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'schedule',
+            until: new Date(2026, 0, 16, 17, 0).toISOString(),
+        });
+    });
+
+    it('keeps the limit above schedule and focus', async () => {
+        seedWithWindows([{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }]);
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [makeUsage({ blocked: true, blockedAt: '2026-01-16T09:00:00.000Z' })],
+            },
+        ];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        setActiveFocus({
+            startedAt: Date.now(),
+            endsAt: new Date(2026, 0, 16, 10, 25).getTime(),
+        });
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'limit',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('does not block an expired focus session', async () => {
+        seedWithWindows([]);
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        setActiveFocus({
+            startedAt: new Date(2026, 0, 16, 9, 0).getTime(),
+            endsAt: new Date(2026, 0, 16, 9, 25).getTime(),
+        });
+
+        expect(await getRuleBlockState(DOMAIN)).toBeNull();
+    });
 });
 
 describe('enforceExistingBlocks', () => {
@@ -354,6 +415,25 @@ describe('enforceExistingBlocks', () => {
         storageData.usage = [{ date: '2026-01-16', domains: [makeUsage()] }];
         openTabs = [{ id: 7, url: 'https://example.com/watch' }];
         vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        await enforceExistingBlocks();
+
+        expect(redirectedTabs).toEqual([
+            {
+                tabId: 7,
+                url: `moz-extension://test/blocked.html?domain=${DOMAIN}&from=${encodeURIComponent('https://example.com/watch')}`,
+            },
+        ]);
+    });
+
+    it('redirects tabs of enabled rules while focus mode is active', async () => {
+        seedPeriods();
+        openTabs = [{ id: 7, url: 'https://example.com/watch' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        setActiveFocus({
+            startedAt: Date.now(),
+            endsAt: new Date(2026, 0, 16, 10, 25).getTime(),
+        });
 
         await enforceExistingBlocks();
 

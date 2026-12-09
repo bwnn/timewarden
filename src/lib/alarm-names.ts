@@ -50,6 +50,14 @@ export function domainForScheduleAlarm(alarmName: string): string | null {
     return alarmName.slice(ALARM_PREFIX.SCHEDULE.length) || null;
 }
 
+/** Alarm name for the end of a global focus session. */
+export const FOCUS_END_ALARM = 'focus-end';
+
+/** Whether an alarm is the focus-end alarm. */
+export function isFocusEndAlarm(alarmName: string): boolean {
+    return alarmName === FOCUS_END_ALARM;
+}
+
 /**
  * Site pattern encoded in an alarm name, for alarm types that must not outlive
  * their domain. Returns null for unrelated alarms (badge refresh, pause, grace).

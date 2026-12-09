@@ -8,7 +8,7 @@
  * decision functions so they can be unit-tested without a browser mock.
  */
 
-import type { PersistedGraceState, PersistedPauseState } from '$lib/types';
+import type { FocusState, PersistedGraceState, PersistedPauseState } from '$lib/types';
 
 /**
  * What to do with a pause that was restored from storage on startup.
@@ -98,4 +98,29 @@ export function isPersistedGraceState(value: unknown): value is PersistedGraceSt
         typeof candidate.periodDate === 'string' &&
         candidate.periodDate.length > 0
     );
+}
+
+// ============================================================
+// Focus Mode Restoration
+// ============================================================
+
+/**
+ * Normalize the persisted `runtimeState.focus` value.
+ *
+ * Anything without two finite timestamps forming a real interval is dropped:
+ * a malformed session must never block every site indefinitely.
+ */
+export function normalizeFocusState(raw: unknown): FocusState | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const candidate = raw as Partial<FocusState>;
+
+    if (typeof candidate.startedAt !== 'number' || !Number.isFinite(candidate.startedAt)) {
+        return null;
+    }
+    if (typeof candidate.endsAt !== 'number' || !Number.isFinite(candidate.endsAt)) {
+        return null;
+    }
+    if (candidate.endsAt <= candidate.startedAt) return null;
+
+    return { startedAt: candidate.startedAt, endsAt: candidate.endsAt };
 }

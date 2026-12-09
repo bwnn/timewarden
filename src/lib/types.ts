@@ -46,8 +46,11 @@ export interface BlockSchedule {
     end: string;
 }
 
-/** Why a site is currently blocked. */
-export type BlockReason = 'limit' | 'schedule';
+/**
+ * Why a site is currently blocked. When several reasons apply the priority is
+ * `limit` > `schedule` > `focus`.
+ */
+export type BlockReason = 'limit' | 'schedule' | 'focus';
 
 /** Per-day override for a domain's limit and/or reset time */
 export interface DayOverride {
@@ -187,6 +190,18 @@ export interface PersistedGraceState {
 }
 
 /**
+ * A global focus session: every enabled tracked site is blocked until
+ * `endsAt`. Persisted in storage.local so an event-page restart mid-session
+ * does not end it, and so a backup import cannot cancel it.
+ */
+export interface FocusState {
+    /** Timestamp (ms) when the session started */
+    startedAt: number;
+    /** Timestamp (ms) when the session ends */
+    endsAt: number;
+}
+
+/**
  * Transient state that must survive an event-page restart.
  * Stored in storage.local under the top-level `runtimeState` key.
  */
@@ -199,6 +214,8 @@ export interface RuntimeState {
      * known period date and are dropped when grace is restored.
      */
     grace?: Record<string, PersistedGraceState | number>;
+    /** Present only while a global focus session is active */
+    focus?: FocusState;
 }
 
 // ============================================================
@@ -252,7 +269,10 @@ export type Message =
     | { type: 'SAVE_GLOBAL_SETTINGS'; settings: GlobalSettings }
     | { type: 'GET_BLOCKED_STATUS'; domain: string }
     | { type: 'EXPORT_DATA' }
-    | { type: 'IMPORT_DATA'; backupJson: string; includeUsage: boolean };
+    | { type: 'IMPORT_DATA'; backupJson: string; includeUsage: boolean }
+    | { type: 'START_FOCUS'; minutes: number }
+    | { type: 'END_FOCUS' }
+    | { type: 'GET_FOCUS_STATE' };
 
 /** Response for the blocked page stats query */
 export interface BlockedStatusResponse {
@@ -313,4 +333,13 @@ export interface PauseToggleResponse {
     pauseRemainingSeconds: number;
     /** Present when `success` is false. */
     reason?: PauseRefusalReason;
+}
+
+/**
+ * Response for the focus-mode messages. `endsAt` is an ISO 8601 timestamp,
+ * or null when no focus session is active.
+ */
+export interface FocusStateResponse {
+    active: boolean;
+    endsAt: string | null;
 }
