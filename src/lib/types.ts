@@ -35,9 +35,12 @@ export interface DayOverride {
     resetTime?: string;
 }
 
-/** Configuration for a single tracked domain */
+/** Configuration for a single tracked site rule */
 export interface DomainConfig {
-    /** Exact hostname, e.g. "youtube.com" */
+    /**
+     * Site rule pattern, e.g. "youtube.com", "*.youtube.com" or
+     * "youtube.com/shorts". See lib/domain-matcher.ts for the syntax.
+     */
     domain: string;
     /** Default daily limit in seconds */
     dailyLimitSeconds: number;
@@ -73,7 +76,7 @@ export interface Session {
 
 /** Usage data for a single domain within a single day/period */
 export interface DomainUsage {
-    /** Exact hostname */
+    /** Site rule pattern this usage belongs to */
     domain: string;
     /** Total active time in seconds */
     timeSpentSeconds: number;
