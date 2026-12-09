@@ -25,6 +25,8 @@ function makeConfig(overrides: Partial<DomainConfig> = {}): DomainConfig {
         enabled: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         pauseAllowanceSeconds: 300,
+        pauseDelaySeconds: 0,
+        maxPausesPerPeriod: 0,
         resetTime: null,
         dayOverrides: {},
         useGlobalNotifications: true,

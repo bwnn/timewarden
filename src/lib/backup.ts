@@ -8,7 +8,13 @@
  * still restore when the extra data is optional.
  */
 
-import { MAX_LIMIT_SECONDS, MAX_USAGE_DAYS } from './constants';
+import {
+    MAX_LIMIT_SECONDS,
+    MAX_PAUSE_DELAY_SECONDS,
+    MAX_PAUSES_PER_PERIOD,
+    MAX_USAGE_DAYS,
+    MIN_PAUSE_DELAY_SECONDS,
+} from './constants';
 import { isValidRulePattern } from './domain-matcher';
 import { CURRENT_SCHEMA_VERSION, migrateData } from './migrations';
 import type {
@@ -224,6 +230,38 @@ function validateDomain(value: unknown, index: number, seen: Set<string>): Domai
         );
     }
 
+    const pauseDelaySeconds = readOptionalNumber(
+        value.pauseDelaySeconds,
+        0,
+        `${itemLabel}: pause delay`,
+    );
+    if (
+        !Number.isInteger(pauseDelaySeconds) ||
+        (pauseDelaySeconds !== 0 &&
+            (pauseDelaySeconds < MIN_PAUSE_DELAY_SECONDS ||
+                pauseDelaySeconds > MAX_PAUSE_DELAY_SECONDS))
+    ) {
+        throw new Error(
+            `${itemLabel}: pause delay must be 0 (off) or between ` +
+                `${MIN_PAUSE_DELAY_SECONDS} and ${MAX_PAUSE_DELAY_SECONDS} seconds.`,
+        );
+    }
+
+    const maxPausesPerPeriod = readOptionalNumber(
+        value.maxPausesPerPeriod,
+        0,
+        `${itemLabel}: max pauses per period`,
+    );
+    if (
+        !Number.isInteger(maxPausesPerPeriod) ||
+        maxPausesPerPeriod < 0 ||
+        maxPausesPerPeriod > MAX_PAUSES_PER_PERIOD
+    ) {
+        throw new Error(
+            `${itemLabel}: max pauses per period must be between 0 and ${MAX_PAUSES_PER_PERIOD}.`,
+        );
+    }
+
     // `createdAt` is display-only metadata, so older/hand-written backups that
     // omit it still restore; it does not affect tracking behavior.
     const createdAt =
@@ -243,6 +281,8 @@ function validateDomain(value: unknown, index: number, seen: Set<string>): Domai
         enabled: readBoolean(value.enabled, `${itemLabel}: "enabled"`),
         createdAt,
         pauseAllowanceSeconds,
+        pauseDelaySeconds,
+        maxPausesPerPeriod,
         resetTime,
         dayOverrides,
         useGlobalNotifications,
@@ -449,6 +489,10 @@ function validateDomainUsage(value: unknown, dayLabel: string, index: number): D
     const itemLabel = `${dayLabel}: domain #${index + 1} ("${domain}")`;
 
     const sessions = validateSessions(value.sessions, itemLabel);
+    const pauseCount = readOptionalNumber(value.pauseCount, 0, `${itemLabel}: pause count`);
+    if (!Number.isInteger(pauseCount) || pauseCount < 0) {
+        throw new Error(`${itemLabel}: pause count must be a whole number of 0 or more.`);
+    }
 
     return {
         domain,
@@ -456,6 +500,7 @@ function validateDomainUsage(value: unknown, dayLabel: string, index: number): D
         visitCount: readNonNegative(value.visitCount, `${itemLabel}: visit count`),
         sessions,
         pausedSeconds: readNonNegative(value.pausedSeconds, `${itemLabel}: paused time`),
+        pauseCount,
         limitSeconds: readNonNegative(value.limitSeconds, `${itemLabel}: limit`),
         resetTime: readTime(value.resetTime, `${itemLabel}: reset time`),
         notifications: validateNotifications(value.notifications, itemLabel),
@@ -573,6 +618,12 @@ function readNumber(value: unknown, label: string): number {
         throw new Error(`${label} must be a finite number.`);
     }
     return value;
+}
+
+/** Read an optional number, falling back when the field is absent. */
+function readOptionalNumber(value: unknown, fallback: number, label: string): number {
+    if (value === undefined || value === null) return fallback;
+    return readNumber(value, label);
 }
 
 function readNonNegative(value: unknown, label: string): number {

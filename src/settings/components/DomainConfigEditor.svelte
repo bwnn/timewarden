@@ -1,11 +1,18 @@
 <script lang="ts">
 import {
     DEFAULT_DAILY_LIMIT_SECONDS,
+    DEFAULT_MAX_PAUSES_PER_PERIOD,
     DEFAULT_PAUSE_ALLOWANCE_SECONDS,
+    DEFAULT_PAUSE_DELAY_SECONDS,
     MAX_LIMIT_SECONDS,
+    MAX_PAUSE_DELAY_SECONDS,
+    MAX_PAUSES_PER_PERIOD,
     MIN_LIMIT_SECONDS,
+    MIN_PAUSE_DELAY_SECONDS,
+    PAUSE_DELAY_OPTIONS,
 } from '$lib/constants';
 import { isValidRulePattern, normalizeRuleInput, parseRulePattern } from '$lib/domain-matcher';
+import { clampMaxPauses } from '$lib/pause';
 import type { DayOfWeek, DayOverride, DomainConfig, NotificationRule } from '$lib/types';
 import { formatLimitSeconds } from '$lib/utils';
 import DayOverrideGrid from './DayOverrideGrid.svelte';
@@ -40,6 +47,8 @@ const defaultNewConfig: DomainConfig = {
     enabled: true,
     createdAt: new Date().toISOString(),
     pauseAllowanceSeconds: DEFAULT_PAUSE_ALLOWANCE_SECONDS,
+    pauseDelaySeconds: DEFAULT_PAUSE_DELAY_SECONDS,
+    maxPausesPerPeriod: DEFAULT_MAX_PAUSES_PER_PERIOD,
     resetTime: null,
     dayOverrides: {},
     useGlobalNotifications: true,
@@ -132,6 +141,15 @@ function handlePauseChange(value: number) {
     config.pauseAllowanceSeconds = Math.max(0, Math.min(3600, value));
 }
 
+function handlePauseDelayChange(value: string) {
+    const delay = Number.parseInt(value, 10);
+    config.pauseDelaySeconds = Number.isFinite(delay) ? delay : DEFAULT_PAUSE_DELAY_SECONDS;
+}
+
+function handleMaxPausesChange(value: number) {
+    config.maxPausesPerPeriod = clampMaxPauses(value);
+}
+
 function handleDayOverridesChange(overrides: Partial<Record<DayOfWeek, DayOverride>>) {
     config.dayOverrides = overrides;
 }
@@ -193,6 +211,23 @@ async function handleSave() {
     }
     if (config.dailyLimitSeconds > MAX_LIMIT_SECONDS) {
         error = 'Limit cannot exceed 24 hours.';
+        return;
+    }
+
+    if (
+        config.pauseDelaySeconds !== 0 &&
+        (config.pauseDelaySeconds < MIN_PAUSE_DELAY_SECONDS ||
+            config.pauseDelaySeconds > MAX_PAUSE_DELAY_SECONDS)
+    ) {
+        error = 'Pause delay must be off or between 5 and 60 seconds.';
+        return;
+    }
+    if (
+        config.maxPausesPerPeriod < 0 ||
+        config.maxPausesPerPeriod > MAX_PAUSES_PER_PERIOD ||
+        !Number.isInteger(config.maxPausesPerPeriod)
+    ) {
+        error = 'Max pauses per day must be a whole number between 0 and 20.';
         return;
     }
 
@@ -406,6 +441,50 @@ async function handleSave() {
             <span class="text-sm text-gray-500 dark:text-gray-400">minutes per day</span>
           </div>
           <p class="text-xs text-gray-500 mt-1">Maximum time you can pause tracking per day</p>
+        </div>
+
+        <!-- Pause Delay -->
+        <div>
+          <label for="pause-delay-{mode}" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Pause Delay</label>
+          <div class="flex items-center gap-2">
+            <select
+              id="pause-delay-{mode}"
+              value={String(config.pauseDelaySeconds)}
+              onchange={(e) => handlePauseDelayChange((e.target as HTMLSelectElement).value)}
+              class="w-28 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
+                     focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+            >
+              {#each PAUSE_DELAY_OPTIONS as option}
+                <option value={String(option)}>{option === 0 ? 'Off' : `${option}s`}</option>
+              {/each}
+            </select>
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Wait before a pause starts, so pausing takes a deliberate hold.
+          </p>
+        </div>
+
+        <!-- Max Pauses per Day -->
+        <div>
+          <label for="max-pauses-{mode}" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Max Pauses per Day</label>
+          <div class="flex items-center gap-2">
+            <input
+              id="max-pauses-{mode}"
+              type="number"
+              value={config.maxPausesPerPeriod}
+              min="0"
+              max={MAX_PAUSES_PER_PERIOD}
+              step="1"
+              onchange={(e) =>
+                handleMaxPausesChange(parseInt((e.target as HTMLInputElement).value) || 0)}
+              class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
+                     focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+            />
+            <span class="text-sm text-gray-500 dark:text-gray-400">pauses</span>
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            0 means unlimited. Each pause you start counts, even if you resume early.
+          </p>
         </div>
 
         <!-- Day Overrides -->

@@ -48,6 +48,8 @@ function makeConfig(overrides: Partial<DomainConfig> = {}): DomainConfig {
         enabled: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         pauseAllowanceSeconds: 300,
+        pauseDelaySeconds: 0,
+        maxPausesPerPeriod: 0,
         resetTime: null,
         dayOverrides: {},
         useGlobalNotifications: true,
@@ -62,6 +64,7 @@ function makeUsage(overrides: Partial<DomainUsage> = {}): DomainUsage {
         visitCount: 0,
         sessions: [],
         pausedSeconds: 0,
+        pauseCount: 0,
         limitSeconds: 1800,
         resetTime: '00:00',
         notifications: {},
@@ -177,5 +180,6 @@ describe('getOrCreateDomainUsage', () => {
         expect(date).toBe('2026-01-17');
         expect(usage.limitSeconds).toBe(600);
         expect(usage.resetTime).toBe('08:00');
+        expect(usage.pauseCount).toBe(0);
     });
 });

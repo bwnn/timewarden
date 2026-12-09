@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CURRENT_SCHEMA_VERSION, migrateData } from './migrations';
+import { CURRENT_SCHEMA_VERSION, MIGRATIONS, migrateData } from './migrations';
 
 describe('migrateData', () => {
     it('returns data unchanged when it is already at the current version', () => {
@@ -10,11 +10,14 @@ describe('migrateData', () => {
         expect(result.data).toBe(data);
     });
 
-    it('treats unversioned data as version 1 (no steps run)', () => {
+    it('treats unversioned data as version 1 and applies the first migration', () => {
         const data = { domains: [], usage: [] };
         const result = migrateData(data, 1);
 
-        expect(result).toEqual({ data, version: 1 });
+        expect(result).toEqual({
+            data: { domains: [], usage: [] },
+            version: CURRENT_SCHEMA_VERSION,
+        });
     });
 
     it('applies a fake two-step migration table in order', () => {
@@ -73,5 +76,96 @@ describe('migrateData', () => {
         expect(() => migrateData({}, CURRENT_SCHEMA_VERSION + 1)).toThrow(
             `Cannot migrate storage data from schema version ${CURRENT_SCHEMA_VERSION + 1}`,
         );
+    });
+});
+
+describe('migration 1 -> 2', () => {
+    const step = MIGRATIONS[1];
+
+    it('adds pause-friction defaults to every domain and usage entry', () => {
+        const data = {
+            domains: [
+                { domain: 'example.com', pauseAllowanceSeconds: 300 },
+                { domain: 'other.com', pauseAllowanceSeconds: 60 },
+            ],
+            usage: [
+                {
+                    date: '2026-01-15',
+                    domains: [{ domain: 'example.com' }, { domain: 'other.com' }],
+                },
+            ],
+        };
+
+        const migrated = step(data) as typeof data;
+
+        expect(migrated.domains).toEqual([
+            {
+                domain: 'example.com',
+                pauseAllowanceSeconds: 300,
+                pauseDelaySeconds: 0,
+                maxPausesPerPeriod: 0,
+            },
+            {
+                domain: 'other.com',
+                pauseAllowanceSeconds: 60,
+                pauseDelaySeconds: 0,
+                maxPausesPerPeriod: 0,
+            },
+        ]);
+        expect(migrated.usage[0].domains).toEqual([
+            { domain: 'example.com', pauseCount: 0 },
+            { domain: 'other.com', pauseCount: 0 },
+        ]);
+    });
+
+    it('does not overwrite values that are already present', () => {
+        const data = {
+            domains: [{ domain: 'example.com', pauseDelaySeconds: 30, maxPausesPerPeriod: 4 }],
+            usage: [{ date: '2026-01-15', domains: [{ domain: 'example.com', pauseCount: 2 }] }],
+        };
+
+        const migrated = step(data) as typeof data;
+
+        expect(migrated.domains[0].pauseDelaySeconds).toBe(30);
+        expect(migrated.domains[0].maxPausesPerPeriod).toBe(4);
+        expect(migrated.usage[0].domains[0].pauseCount).toBe(2);
+    });
+
+    it('leaves non-object entries untouched', () => {
+        const data = {
+            domains: [null, 'nope', 42, { domain: 'example.com' }],
+            usage: [
+                null,
+                { date: '2026-01-15', domains: [undefined, 'nope', 7, { domain: 'example.com' }] },
+            ],
+        };
+
+        const migrated = step(data) as {
+            domains: unknown[];
+            usage: Array<{ domains: unknown[] }>;
+        };
+
+        expect(migrated.domains.slice(0, 3)).toEqual([null, 'nope', 42]);
+        expect(migrated.domains[3]).toMatchObject({ pauseDelaySeconds: 0, maxPausesPerPeriod: 0 });
+        expect(migrated.usage[0]).toBeNull();
+        expect(migrated.usage[1].domains.slice(0, 3)).toEqual([undefined, 'nope', 7]);
+        expect(migrated.usage[1].domains[3]).toMatchObject({ pauseCount: 0 });
+    });
+
+    it('is idempotent', () => {
+        const data = {
+            domains: [{ domain: 'example.com' }],
+            usage: [{ date: '2026-01-15', domains: [{ domain: 'example.com' }] }],
+        };
+
+        const once = step(data);
+        const twice = step(once);
+
+        expect(twice).toEqual(once);
+    });
+
+    it('returns non-object input unchanged', () => {
+        expect(step('not storage')).toBe('not storage');
+        expect(step(null)).toBeNull();
     });
 });
