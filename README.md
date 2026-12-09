@@ -191,7 +191,7 @@ pnpm run bundle:firefox
 
 ## Known Limitations
 
-- **No data migration** -- upgrading from an older storage format (minutes-based) requires clearing extension data
+- **Storage versioning** -- storage is versioned and migrated automatically when the extension updates
 - **Badge staleness** -- the toolbar badge can be up to 30 seconds stale between tab events
 - **No keyboard shortcut** for pause/resume
 - **Not published** -- the extension is not on any extension store; install via GitHub Releases or load from source
