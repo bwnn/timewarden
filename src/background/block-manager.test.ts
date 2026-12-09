@@ -36,6 +36,9 @@ const alarms = new Map<string, number>();
 /** Tabs redirected by `browser.tabs.update`. */
 let redirectedTabs: Array<{ tabId: number; url: string }> = [];
 
+/** Open tabs returned by `browser.tabs.query`. */
+let openTabs: Array<{ id: number; url: string }> = [];
+
 (globalThis as unknown as { browser: unknown }).browser = {
     storage: { local: fakeStorage },
     runtime: { getURL: (path: string) => `moz-extension://test/${path}` },
@@ -57,7 +60,7 @@ let redirectedTabs: Array<{ tabId: number; url: string }> = [];
     },
     tabs: {
         async query(): Promise<unknown[]> {
-            return [];
+            return openTabs;
         },
         async update(tabId: number, props: { url?: string }): Promise<void> {
             redirectedTabs.push({ tabId, url: String(props.url) });
@@ -156,6 +159,7 @@ beforeEach(() => {
     for (const key of Object.keys(storageData)) delete storageData[key];
     alarms.clear();
     redirectedTabs = [];
+    openTabs = [];
     tabDomainMap.clear();
     vi.useFakeTimers();
 });
@@ -190,6 +194,21 @@ describe('blockDomain', () => {
         expect(usageFor('2026-01-15').blocked).toBe(true);
         expect(usageFor('2026-01-16').blocked).toBe(false);
         expect(redirectedTabs).toEqual([]);
+    });
+
+    it('redirects tabs matching the blocked rule through a more specific rule', async () => {
+        seedPeriods();
+        // This tab is tracked under `example.com/shorts`, but blocking the
+        // broader `example.com` rule must still redirect it.
+        tabDomainMap.set(7, 'example.com/shorts');
+        openTabs = [{ id: 7, url: 'https://example.com/shorts/abc' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 9, 0));
+
+        await blockDomain(DOMAIN);
+
+        expect(redirectedTabs).toEqual([
+            { tabId: 7, url: `moz-extension://test/blocked.html?domain=${DOMAIN}` },
+        ]);
     });
 });
 
