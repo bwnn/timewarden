@@ -131,10 +131,12 @@ export async function handleResetAlarm(domain: string, onReevaluate: () => void)
                 u.timeSpentSeconds += elapsed;
 
                 // End last open session
+                // Use += because flushActiveTrackingImpl may have already
+                // accumulated partial duration into durationSeconds
                 const lastSession = u.sessions[u.sessions.length - 1];
                 if (lastSession && lastSession.endTime === null) {
                     lastSession.endTime = new Date().toISOString();
-                    lastSession.durationSeconds = elapsed;
+                    lastSession.durationSeconds += elapsed;
                 }
 
                 return u;
