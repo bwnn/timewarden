@@ -16,7 +16,7 @@ import { domainForScheduleAlarm, isScheduleAlarm, scheduleAlarmName } from '$lib
 import { isInBlockWindow, nextScheduleBoundary } from '$lib/schedule';
 import { redirectDomainTabs } from './block-manager';
 import { getDomainConfig, getDomainConfigs } from './storage-manager';
-import { scheduleReevaluation, stopTrackingSerialized } from './timer-engine';
+import { scheduleReevaluation, stopTracking } from './timer-engine';
 
 /**
  * Point a site's schedule alarm at its next window boundary, or clear it when
@@ -67,6 +67,9 @@ export async function rescheduleAllScheduleAlarms(): Promise<void> {
  * first (which flushes the session's elapsed time), then redirect every tab
  * matching the rule. Leaving a window just triggers the normal reevaluation.
  * Either way the next boundary is scheduled afterwards.
+ *
+ * Must run inside the timer engine's serialized queue (index.ts dispatches it
+ * through `runSerialized`).
  */
 export async function handleScheduleAlarm(
     alarmName: string,
@@ -83,7 +86,7 @@ export async function handleScheduleAlarm(
 
     const state = isInBlockWindow(config.blockSchedules ?? [], now);
     if (state.active) {
-        await stopTrackingSerialized(rule);
+        await stopTracking(rule);
         await redirectDomainTabs(rule);
         console.log(
             `[TimeWarden] Scheduled block started for ${rule} (until ${state.endsAt.toLocaleString()})`,

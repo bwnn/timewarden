@@ -75,9 +75,18 @@ const pausedDomains = new Map<string, PersistedPauseState>();
 // ============================================================
 
 /**
- * Reevaluation must be serialized to prevent race conditions.
- * Multiple rapid events (tab switch + URL change) could overlap
- * and produce incorrect storage writes at async yield points.
+ * The single serialized queue for tracking-state transitions.
+ *
+ * Rule: anything that starts, stops, flushes, pauses or resumes tracking —
+ * reevaluation, visits, the limit/reset/schedule/pause-end/grace-end alarm
+ * handlers, pause toggles and backup import — runs inside this queue, one
+ * operation at a time. Tab events only update the tab tracker's maps
+ * synchronously and then schedule a reevaluation.
+ *
+ * Code already running inside the queue must call the plain functions
+ * (`stopTracking`, `flushActiveTrackingImpl`, ...) and must never await
+ * `runSerialized`, `stopTrackingSerialized` or `flushActiveTracking`: that
+ * would wait on itself and deadlock.
  */
 let reevaluateQueue: Promise<void> = Promise.resolve();
 
@@ -105,21 +114,27 @@ function enqueue(fn: () => Promise<void>): void {
 }
 
 /**
- * Stop tracking a domain through the serialized queue and wait for it.
- * Use this from code outside the queue (e.g. alarm handlers) so the stop
- * cannot interleave with a flush and count the same elapsed time twice.
+ * Run an operation inside the serialized queue and resolve with its result
+ * (or reject with its error). Only call from OUTSIDE the queue.
  */
-export function stopTrackingSerialized(domain: string): Promise<void> {
-    return new Promise((resolve, reject) => {
+export function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
         enqueue(async () => {
             try {
-                await stopTracking(domain);
-                resolve();
+                resolve(await fn());
             } catch (err) {
                 reject(err);
             }
         });
     });
+}
+
+/**
+ * Stop tracking a domain through the serialized queue and wait for it.
+ * Only call from OUTSIDE the queue.
+ */
+export function stopTrackingSerialized(domain: string): Promise<void> {
+    return runSerialized(() => stopTracking(domain));
 }
 
 // ============================================================
@@ -720,16 +735,12 @@ export function getLastFlushAt(): number {
  * Must be serialized because flushActiveTrackingImpl modifies tracking.startedAt
  * — running it concurrently with startTracking/stopTracking would cause races.
  *
- * Returns a Promise that resolves when the flush completes (so the caller
- * can chain updateBadge after).
+ * Returns a Promise that settles when the flush completes (so the caller
+ * can chain updateBadge after). Only call from OUTSIDE the queue; code
+ * inside the queue calls `flushActiveTrackingImpl` directly.
  */
 export function flushActiveTracking(): Promise<void> {
-    return new Promise<void>((resolve) => {
-        enqueue(async () => {
-            await flushActiveTrackingImpl();
-            resolve();
-        });
-    });
+    return runSerialized(flushActiveTrackingImpl);
 }
 
 /**
@@ -742,7 +753,7 @@ export function flushActiveTracking(): Promise<void> {
  *
  * Must run inside the serialized queue to avoid races with start/stop.
  */
-async function flushActiveTrackingImpl(): Promise<void> {
+export async function flushActiveTrackingImpl(): Promise<void> {
     const now = Date.now();
 
     for (const [domain, tracking] of activeTracking) {
@@ -779,9 +790,10 @@ async function flushActiveTrackingImpl(): Promise<void> {
 /**
  * Stop every active tracking session without touching storage.
  *
- * Callers must flush first (`flushActiveTracking`) so the elapsed time is
- * already persisted. Used before replacing storage wholesale on import: no
- * tracking write may land after the new data is written.
+ * Must run inside the serialized queue, after `flushActiveTrackingImpl` so
+ * the elapsed time is already persisted. Used before replacing storage
+ * wholesale on import: no tracking write may land after the new data is
+ * written.
  */
 export async function stopAllTracking(): Promise<void> {
     for (const [domain, tracking] of activeTracking) {

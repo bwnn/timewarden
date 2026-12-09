@@ -81,6 +81,7 @@ import {
 import {
     clearAllPauses,
     flushActiveTracking,
+    flushActiveTrackingImpl,
     getAllDomainStatus,
     getStatusForDomain,
     handleLimitAlarm,
@@ -91,6 +92,7 @@ import {
     persistAllTracking,
     rescheduleTrackingAlarms,
     restorePauseState,
+    runSerialized,
     scheduleReevaluation,
     stopAllTracking,
     togglePause as togglePauseImpl,
@@ -236,6 +238,9 @@ async function rescheduleTrackedDomainAlarms(): Promise<void> {
 /**
  * Apply a backup that the caller has already parsed and validated.
  * Never trusts the UI: the JSON is re-parsed before this runs.
+ *
+ * Must run inside the timer engine's serialized queue (via `runSerialized`),
+ * so no tracking transition can interleave with the replacement.
  */
 async function applyImportedBackup(
     backup: BackupFile,
@@ -243,7 +248,7 @@ async function applyImportedBackup(
 ): Promise<{ success: true; domainCount: number; usageDays: number }> {
     // 1. Flush in-flight time, then stop every session so no tracking write
     //    can land after the replacement below.
-    await flushActiveTracking();
+    await flushActiveTrackingImpl();
     await stopAllTracking();
 
     // 2. Drop every pause and grace period: memory, alarms and persisted
@@ -401,7 +406,8 @@ browser.runtime.onMessage.addListener(
                     // Restored pause state must exist before toggling, or a
                     // paused domain could get a second pause record.
                     await initialize();
-                    return togglePauseImpl(message.domain);
+                    // Serialized so two quick toggles cannot both start a pause.
+                    return runSerialized(() => togglePauseImpl(message.domain));
                 });
 
             case 'GET_DASHBOARD_DATA':
@@ -456,7 +462,9 @@ browser.runtime.onMessage.addListener(
                         return { error: parsed.error, type: 'IMPORT_DATA' };
                     }
 
-                    return applyImportedBackup(parsed.backup, message.includeUsage);
+                    return runSerialized(() =>
+                        applyImportedBackup(parsed.backup, message.includeUsage),
+                    );
                 });
 
             default:
@@ -561,21 +569,21 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
             .catch((err) => console.error('[TimeWarden] Badge/flush alarm error:', err));
     } else if (name.startsWith(ALARM_PREFIX.RESET)) {
         const domain = name.slice(ALARM_PREFIX.RESET.length);
-        handleResetAlarm(domain, () => scheduleReevaluation())
+        runSerialized(() => handleResetAlarm(domain, () => scheduleReevaluation()))
             // Blocked-hours alarms are independent of the reset, but a period
             // change is a safe point to re-align them.
             .then(() => rescheduleScheduleAlarm(domain))
             .catch((err) => console.error('[TimeWarden] Reset alarm error:', err));
     } else if (isScheduleAlarm(name)) {
-        handleScheduleAlarm(name).catch((err) =>
+        runSerialized(() => handleScheduleAlarm(name)).catch((err) =>
             console.error('[TimeWarden] Schedule alarm error:', err),
         );
     } else if (isPauseEndAlarm(name)) {
-        handlePauseEndAlarm(name).catch((err) =>
+        runSerialized(() => handlePauseEndAlarm(name)).catch((err) =>
             console.error('[TimeWarden] Pause end alarm error:', err),
         );
     } else if (isGraceEndAlarm(name)) {
-        handleGraceEndAlarm(name).catch((err) =>
+        runSerialized(() => handleGraceEndAlarm(name)).catch((err) =>
             console.error('[TimeWarden] Grace end alarm error:', err),
         );
     } else if (name.startsWith(ALARM_PREFIX.NOTIFY_RULE)) {
