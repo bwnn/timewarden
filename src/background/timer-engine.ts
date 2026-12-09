@@ -580,9 +580,13 @@ export async function rescheduleTrackingAlarms(domain: string): Promise<void> {
  *
  * Several members can be tracked at once (for example one focused and one
  * audible); the group budget counts their combined in-flight time, so every
- * start or stop must refresh the peers' alarms.
+ * start or stop must refresh the peers' alarms. A reset is one more such
+ * point: the reset domain's fresh period grows the shared budget back, so a
+ * still-tracked peer's limit alarm is stale.
+ *
+ * Plain function: its callers already run inside the serialized queue.
  */
-async function rescheduleGroupPeerAlarms(domain: string): Promise<void> {
+export async function rescheduleGroupPeerAlarms(domain: string): Promise<void> {
     const groups = await getGroups();
     const group = groups.find(
         (candidate) => candidate.enabled && candidate.members.includes(domain),
@@ -635,6 +639,24 @@ export async function handleNotificationAlarm(alarmName: string): Promise<void> 
 }
 
 /**
+ * Seconds above which a fired limit alarm counts as stale.
+ * The alarm is armed at exactly zero remaining, so anything clearly above the
+ * boundary means the budget grew back after the alarm was scheduled.
+ */
+const LIMIT_ALARM_STALE_SECONDS = 1;
+
+/**
+ * Whether a fired limit alarm should still enforce the block.
+ *
+ * A budget can grow back between scheduling the alarm and it firing — a group
+ * peer's period can roll over at its own reset, or a limit can be raised — so
+ * the alarm must re-check the effective remaining time before enforcing.
+ */
+export function shouldEnforceLimitAlarm(remainingSeconds: number): boolean {
+    return remainingSeconds <= LIMIT_ALARM_STALE_SECONDS;
+}
+
+/**
  * Handle a limit-reached alarm.
  * Enqueued into the serialized reevaluation queue to prevent storage
  * races with flushActiveTracking and other queued operations.
@@ -652,6 +674,25 @@ async function handleLimitAlarmImpl(alarmName: string): Promise<void> {
     const domain = alarmName.slice(ALARM_PREFIX.LIMIT_REACHED.length);
 
     console.log(`[TimeWarden] Limit reached for ${domain}`);
+
+    // Recompute the effective remaining time exactly like startTracking does,
+    // including the in-flight time of every tracked group member, before
+    // enforcing. The alarm may be stale: a peer's period can roll over at its
+    // reset, or a limit can be raised, and either grows the budget back.
+    const context = await buildRuleBudgetContext(domain);
+    if (!context) return;
+
+    if (!context.config.enabled) {
+        // Disabled or removed while a stale alarm was pending — drop its alarms.
+        await clearTrackingAlarms(domain);
+        return;
+    }
+
+    if (!shouldEnforceLimitAlarm(context.budget.remainingSeconds)) {
+        // The budget grew back — re-arm against it instead of blocking.
+        await rescheduleTrackingAlarms(domain);
+        return;
+    }
 
     // Stop tracking — accumulate remaining time — then start the grace period
     // (which eventually blocks).

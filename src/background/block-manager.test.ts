@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ALARM_PREFIX } from '$lib/constants';
 import type { DomainConfig, DomainUsage, GlobalSettings, SiteGroup } from '$lib/types';
 
 type StorageData = Record<string, unknown>;
@@ -111,6 +112,7 @@ const {
 const { getRuntimeState } = await import('./storage-manager');
 const { setActiveFocus } = await import('./focus-state');
 const { activeTracking, refreshTrackedDomains, tabDomainMap } = await import('./tab-tracker');
+const { handleLimitAlarm, runSerialized, shouldEnforceLimitAlarm } = await import('./timer-engine');
 
 const DOMAIN = 'example.com';
 
@@ -873,5 +875,49 @@ describe('group spillover', () => {
 
         expect(redirectedTabs).toHaveLength(1);
         expect(consumeImmediateGroupBlock('other.com')).toBe(true);
+    });
+});
+
+describe('limit alarm', () => {
+    /** Seed a roomy (not exhausted) rule with a tracked session. */
+    function seedTrackedBudget(usedSeconds: number): void {
+        storageData.domains = [makeConfig()];
+        storageData.settings = { ...settings };
+        storageData.groups = [];
+        storageData.usage = [
+            { date: '2026-01-16', domains: [makeUsage({ timeSpentSeconds: usedSeconds })] },
+        ];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set(DOMAIN, { startedAt: Date.now(), reason: 'focused', tabs: new Map() });
+    }
+
+    it('enforces only at or below the stale boundary', () => {
+        expect(shouldEnforceLimitAlarm(-30)).toBe(true);
+        expect(shouldEnforceLimitAlarm(0)).toBe(true);
+        expect(shouldEnforceLimitAlarm(1)).toBe(true);
+        expect(shouldEnforceLimitAlarm(1.5)).toBe(false);
+        expect(shouldEnforceLimitAlarm(600)).toBe(false);
+    });
+
+    it('re-arms instead of blocking when the budget grew back', async () => {
+        seedTrackedBudget(100);
+
+        await handleLimitAlarm(`${ALARM_PREFIX.LIMIT_REACHED}${DOMAIN}`);
+        // The handler is enqueued; this no-op is queued behind it.
+        await runSerialized(async () => {});
+
+        expect(isDomainInGracePeriod(DOMAIN)).toBe(false);
+        expect(usageFor('2026-01-16').blocked).toBe(false);
+        expect(redirectedTabs).toEqual([]);
+        expect(alarms.get(`${ALARM_PREFIX.LIMIT_REACHED}${DOMAIN}`)).toBe(Date.now() + 1700 * 1000);
+    });
+
+    it('starts grace when the budget is still exhausted', async () => {
+        seedTrackedBudget(1800);
+
+        await handleLimitAlarm(`${ALARM_PREFIX.LIMIT_REACHED}${DOMAIN}`);
+        await runSerialized(async () => {});
+
+        expect(isDomainInGracePeriod(DOMAIN)).toBe(true);
     });
 });
