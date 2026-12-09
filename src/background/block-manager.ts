@@ -18,9 +18,17 @@
  * - Blocking is persisted via `DomainUsage.blocked` in storage (survives restarts).
  */
 
+import { buildPeriodDatesByRule, computeBudget, getNextWeekStartReset } from '$lib/budget';
 import { findBlockingRule, matchingRules } from '$lib/domain-matcher';
+import { findEnabledGroupForRule } from '$lib/groups';
 import { isInBlockWindow } from '$lib/schedule';
-import type { BlockReason, PersistedGraceState } from '$lib/types';
+import type {
+    BlockReason,
+    DomainConfig,
+    GlobalSettings,
+    PersistedGraceState,
+    SiteGroup,
+} from '$lib/types';
 import { getCurrentPeriodDate, getNextResetDate } from '$lib/utils';
 import { getActiveFocus } from './focus-state';
 import { notifyGracePeriodStarting } from './notification-manager';
@@ -28,13 +36,18 @@ import { normalizePersistedGrace, shouldRedirectForGrace } from './runtime-state
 import {
     getDomainConfig,
     getDomainConfigs,
-    getDomainUsage,
     getGlobalSettings,
     getRuntimeState,
+    loadStorage,
     setPersistedGraceEnd,
     updateDomainUsage,
 } from './storage-manager';
-import { activeTracking, getCachedTrackedDomains, tabDomainMap } from './tab-tracker';
+import {
+    activeTracking,
+    getCachedTrackedDomains,
+    getInFlightSecondsByRule,
+    tabDomainMap,
+} from './tab-tracker';
 
 // ============================================================
 // Runtime Grace Period State (mirrored to storage.local)
@@ -47,6 +60,18 @@ import { activeTracking, getCachedTrackedDomains, tabDomainMap } from './tab-tra
  * new period.
  */
 const activeGrace = new Map<string, PersistedGraceState>();
+
+/**
+ * Domains that were just blocked by another member's exhausted group budget.
+ * They must be blocked immediately, with no grace of their own, when their
+ * tracking stops as a consequence of the redirect.
+ */
+const immediateGroupBlocks = new Set<string>();
+
+/** Whether a group spillover already blocked this rule (consumes the marker). */
+export function consumeImmediateGroupBlock(rule: string): boolean {
+    return immediateGroupBlocks.delete(rule);
+}
 
 /** Grace period alarm prefix */
 const GRACE_ALARM_PREFIX = 'grace-end-';
@@ -87,28 +112,78 @@ export interface RuleBlockState {
 /**
  * Resolve whether a single rule is blocked right now.
  *
- * Combines the daily limit block (`usage.blocked`), the rule's blocked hours
- * and the global focus session. Priority is `limit` > `schedule` > `focus`,
- * matching the blocked page's "Time's Up" view when several apply. Returns
- * null when the rule is missing, disabled, or not blocked. Grace periods are
- * handled by the caller: grace only shields a limit block, never a scheduled
- * or focus block.
+ * Combines the daily limit block (`usage.blocked`), the weekly and shared
+ * group budgets, the rule's blocked hours and the global focus session.
+ * Priority is `limit` > `weekly` > `group` > `schedule` > `focus`, matching the
+ * blocked page's view when several apply. Returns null when the rule is
+ * missing, disabled, or not blocked. Grace periods are handled by the caller:
+ * grace shields the rule's own `limit`, `weekly` and `group` reasons only,
+ * never a scheduled or focus block and never another group member.
  */
 export async function getRuleBlockState(
     rule: string,
     now: Date = new Date(),
 ): Promise<RuleBlockState | null> {
-    const config = await getDomainConfig(rule);
+    const storage = await loadStorage();
+    const config = storage.domains.find((domain) => domain.domain === rule);
     if (!config?.enabled) return null;
 
-    const settings = await getGlobalSettings();
+    const settings = storage.settings;
     const date = getCurrentPeriodDate(config, settings.resetTime, now);
-    const usage = await getDomainUsage(rule, date);
+    const usage =
+        storage.usage
+            .find((day) => day.date === date)
+            ?.domains.find((domain) => domain.domain === rule) ?? null;
 
     if (usage?.blocked) {
         return {
             reason: 'limit',
             until: getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null,
+        };
+    }
+
+    const budget = computeBudget({
+        rule: config,
+        ruleUsage: usage,
+        usage: storage.usage,
+        groups: storage.groups,
+        periodDatesByRule: buildPeriodDatesByRule(storage.domains, settings.resetTime, now),
+        weekStartDay: settings.weekStartDay,
+        inFlightByRule: getInFlightSecondsByRule(now.getTime()),
+    });
+
+    const group = budget.group;
+    const weeklyExhausted =
+        (config.weeklyLimitSeconds != null &&
+            budget.weeklyRemainingSeconds != null &&
+            budget.weeklyRemainingSeconds <= 0) ||
+        (group != null &&
+            group.weeklyLimitSeconds != null &&
+            budget.groupWeeklyRemainingSeconds != null &&
+            budget.groupWeeklyRemainingSeconds <= 0);
+
+    if (weeklyExhausted) {
+        return {
+            reason: 'weekly',
+            until:
+                getNextWeekStartReset(
+                    config,
+                    settings.resetTime,
+                    settings.weekStartDay,
+                    now,
+                )?.toISOString() ?? null,
+        };
+    }
+
+    if (
+        group != null &&
+        group.dailyLimitSeconds != null &&
+        budget.groupRemainingSeconds != null &&
+        budget.groupRemainingSeconds <= 0
+    ) {
+        return {
+            reason: 'group',
+            until: getEarliestGroupReset(group, storage.domains, settings, now),
         };
     }
 
@@ -124,6 +199,71 @@ export async function getRuleBlockState(
     }
 
     return null;
+}
+
+/** Earliest next daily reset among an enabled group's members. */
+function getEarliestGroupReset(
+    group: SiteGroup,
+    domains: readonly DomainConfig[],
+    settings: GlobalSettings,
+    now: Date,
+): string | null {
+    let earliest: Date | null = null;
+
+    for (const member of group.members) {
+        const config = domains.find((domain) => domain.domain === member);
+        if (!config?.enabled) continue;
+        const next = getNextResetDate(config, settings.resetTime, now);
+        if (next && (earliest === null || next.getTime() < earliest.getTime())) {
+            earliest = next;
+        }
+    }
+
+    return earliest?.toISOString() ?? null;
+}
+
+/** Whether a block reason is the rule's own and can be shielded by its grace. */
+function isOwnGraceShielded(rule: string, reason: BlockReason): boolean {
+    return (
+        (reason === 'limit' || reason === 'weekly' || reason === 'group') &&
+        isDomainInGracePeriod(rule)
+    );
+}
+
+/**
+ * Redirect open tabs of every enabled member of the rule's enabled group that
+ * now has a block state.
+ *
+ * Called after a limit flow or a block so a rule exhausting a shared budget
+ * spills over onto its group members immediately. Members in their own grace
+ * period are skipped; every other member is blocked with no grace of its own.
+ * Must run inside the serialized tracking queue (its callers do).
+ */
+export async function redirectExhaustedGroupMembers(
+    rule: string,
+    now: Date = new Date(),
+): Promise<void> {
+    const storage = await loadStorage();
+    const group = findEnabledGroupForRule(storage.groups, rule);
+    if (!group) return;
+
+    for (const member of group.members) {
+        const config = storage.domains.find((domain) => domain.domain === member);
+        if (!config?.enabled) continue;
+
+        const state = await getRuleBlockState(member, now);
+        if (!state) continue;
+        if (isOwnGraceShielded(member, state.reason)) continue;
+
+        // A currently tracked peer must not get a fresh grace when its own
+        // tracking stops because of this redirect.
+        if (activeTracking.get(member)?.startedAt != null) {
+            immediateGroupBlocks.add(member);
+        }
+
+        await redirectDomainTabs(member);
+        console.log(`[TimeWarden] Group "${group.name}" blocks ${member} (${state.reason})`);
+    }
 }
 
 // ============================================================
@@ -316,6 +456,10 @@ export async function blockDomain(domain: string, periodDate?: string): Promise<
     // Redirect all open tabs of this domain to the blocked page
     await redirectDomainTabs(domain);
 
+    // A rule hitting its own limit can exhaust a shared group budget; block
+    // the other members that now qualify.
+    await redirectExhaustedGroupMembers(domain);
+
     console.log(`[TimeWarden] Blocked ${domain}`);
 }
 
@@ -398,13 +542,17 @@ export async function checkNavigationBlock(_tabId: number, url: string): Promise
     // Resolve each matching rule's blocked state. A rule in its own grace
     // period is not blocked, but it does not shield the URL from another
     // matching rule that is blocked — and grace never shields a scheduled or
-    // focus block, only the rule's own limit block.
+    // focus block, only the rule's own limit, weekly or group block.
     const blockedByRule = new Map<string, boolean>();
     for (const rule of matches) {
         const state = await getRuleBlockState(rule, now);
         if (!state) {
             blockedByRule.set(rule, false);
-        } else if (state.reason === 'limit') {
+        } else if (
+            state.reason === 'limit' ||
+            state.reason === 'weekly' ||
+            state.reason === 'group'
+        ) {
             blockedByRule.set(rule, !isDomainInGracePeriod(rule));
         } else {
             blockedByRule.set(rule, true);
@@ -459,7 +607,8 @@ export async function enforceExistingBlocks(): Promise<void> {
 
     for (const config of configs) {
         if (!config.enabled) continue;
-        if (await getRuleBlockState(config.domain, now)) {
+        const state = await getRuleBlockState(config.domain, now);
+        if (state && !isOwnGraceShielded(config.domain, state.reason)) {
             blockedRules.push(config.domain);
         }
     }

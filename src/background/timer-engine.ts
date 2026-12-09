@@ -15,25 +15,35 @@
  */
 
 import { notifyRuleAlarmName, parseNotifyRuleAlarmName } from '$lib/alarm-names';
+import { type BudgetResult, buildPeriodDatesByRule, computeBudget } from '$lib/budget';
 import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
 import { focusBadgeText, isFocusActive } from '$lib/focus';
 import { canStartPause } from '$lib/pause';
 import { isInBlockWindow } from '$lib/schedule';
 import type {
     BlockReason,
+    DomainConfig,
+    DomainUsage,
     NotificationRule,
     PauseToggleResponse,
     PersistedPauseState,
     StatusResponse,
+    StorageSchema,
 } from '$lib/types';
 import {
     formatBadgeText,
     getCurrentPeriodDate,
     getDayOfWeekForDate,
     getEffectiveLimit,
-    getNextResetDate,
 } from '$lib/utils';
-import { getGraceRemainingSeconds, isDomainInGracePeriod, startGracePeriod } from './block-manager';
+import {
+    consumeImmediateGroupBlock,
+    getGraceRemainingSeconds,
+    getRuleBlockState,
+    isDomainInGracePeriod,
+    redirectExhaustedGroupMembers,
+    startGracePeriod,
+} from './block-manager';
 import { getActiveFocus } from './focus-state';
 import { notifyCustomRule } from './notification-manager';
 import { chargeablePauseSeconds, resolveRestoredPause } from './runtime-state';
@@ -42,8 +52,10 @@ import {
     getDomainConfigs,
     getDomainUsage,
     getGlobalSettings,
+    getGroups,
     getOrCreateDomainUsage,
     getRuntimeState,
+    loadStorage,
     setPersistedPauseState,
     updateDomainUsage,
 } from './storage-manager';
@@ -52,6 +64,7 @@ import {
     activeTracking,
     cleanupStaleEntries,
     focusedWindowId,
+    getInFlightSecondsByRule,
     isSystemIdle,
     tabDomainMap,
 } from './tab-tracker';
@@ -212,10 +225,55 @@ async function shouldTrackDomain(domain: string): Promise<'focused' | 'audible' 
 // Tracking Start / Stop
 // ============================================================
 
+/** Everything the budget needs for one rule, read from one storage snapshot. */
+interface RuleBudgetContext {
+    storage: StorageSchema;
+    config: DomainConfig;
+    date: string;
+    usage: DomainUsage | null;
+    budget: BudgetResult;
+}
+
+/**
+ * Read storage once and compute the rule's effective budget, including the
+ * in-flight time of every actively tracked group member.
+ *
+ * Read-only; safe inside the serialized queue.
+ */
+async function buildRuleBudgetContext(
+    domain: string,
+    now: Date = new Date(),
+): Promise<RuleBudgetContext | null> {
+    const storage = await loadStorage();
+    const config = storage.domains.find((candidate) => candidate.domain === domain);
+    if (!config) return null;
+
+    const date = getCurrentPeriodDate(config, storage.settings.resetTime, now);
+    const usage =
+        storage.usage
+            .find((day) => day.date === date)
+            ?.domains.find((entry) => entry.domain === domain) ?? null;
+
+    const budget = computeBudget({
+        rule: config,
+        ruleUsage: usage,
+        usage: storage.usage,
+        groups: storage.groups,
+        periodDatesByRule: buildPeriodDatesByRule(storage.domains, storage.settings.resetTime, now),
+        weekStartDay: storage.settings.weekStartDay,
+        inFlightByRule: getInFlightSecondsByRule(now.getTime()),
+    });
+
+    return { storage, config, date, usage, budget };
+}
+
 /**
  * Run the limit-reached flow: stop any tracking and start the grace period
  * (which eventually blocks). Shared by the limit alarm and by the
  * start/stop checks so a reached limit can never be skipped.
+ *
+ * Also spills a now-exhausted group budget over onto the other members, which
+ * are blocked immediately with no grace of their own.
  *
  * Guards against double-starting grace, so it is safe to call repeatedly.
  */
@@ -227,6 +285,7 @@ async function enforceLimitReached(domain: string): Promise<void> {
     if (!isDomainInGracePeriod(domain)) {
         await startGracePeriod(domain);
     }
+    await redirectExhaustedGroupMembers(domain);
 }
 
 /**
@@ -247,16 +306,20 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
     const settings = await getGlobalSettings();
     const { usage } = await getOrCreateDomainUsage(config, settings);
 
-    // If already blocked or in grace period, don't start tracking
-    if (usage.blocked || isDomainInGracePeriod(domain)) {
-        return;
-    }
+    // Never start a rule that is blocked for any reason — and never start a
+    // new grace period for it here.
+    if (await getRuleBlockState(domain)) return;
 
-    // Usage can already be at/over the limit when tracking restarts — e.g.
-    // tracking stopped in the window between reaching the limit and the alarm
-    // firing, or the alarm was lost across an event-page restart. Enforce the
-    // limit instead of starting a new (untracked) session.
-    if (usage.timeSpentSeconds >= usage.limitSeconds) {
+    // If already in a grace period, don't start tracking
+    if (isDomainInGracePeriod(domain)) return;
+
+    // Usage can already be at/over an effective budget when tracking restarts
+    // — e.g. tracking stopped in the window between reaching the limit and the
+    // alarm firing, or the alarm was lost across an event-page restart, or a
+    // group/weekly budget was exhausted elsewhere. Enforce it instead of
+    // starting a new (untracked) session.
+    const context = await buildRuleBudgetContext(domain);
+    if (context && context.budget.remainingSeconds <= 0) {
         await enforceLimitReached(domain);
         return;
     }
@@ -276,13 +339,20 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
         return u;
     });
 
-    // Schedule threshold alarms
+    // Schedule threshold alarms. The limit alarm uses the effective remaining
+    // time; notification-rule thresholds stay based on the rule's own daily
+    // limit.
     await scheduleTrackingAlarms(
         domain,
         usage.timeSpentSeconds,
         usage.limitSeconds,
         usage.notifications,
+        context?.budget.remainingSeconds ?? usage.limitSeconds - usage.timeSpentSeconds,
     );
+
+    // Other members share the group budget, so their alarms must include this
+    // member's in-flight time now.
+    await rescheduleGroupPeerAlarms(domain);
 
     console.log(`[TimeWarden] Started tracking ${domain} (${reason})`);
 }
@@ -308,7 +378,6 @@ export async function stopTracking(domain: string): Promise<void> {
     const date = getCurrentPeriodDate(config, settings.resetTime);
 
     // Accumulate time and end session in storage
-    let reachedLimit = false;
     await updateDomainUsage(domain, date, (u) => {
         u.timeSpentSeconds += elapsed;
 
@@ -321,18 +390,27 @@ export async function stopTracking(domain: string): Promise<void> {
             lastSession.durationSeconds += elapsed;
         }
 
-        reachedLimit = !u.blocked && u.timeSpentSeconds >= u.limitSeconds;
         return u;
     });
 
     // Clear threshold alarms
     await clearTrackingAlarms(domain);
 
-    // The limit may have been crossing during this session without the limit
-    // alarm firing (e.g. it was cleared by this stop). Never lose the block.
-    if (reachedLimit && !isDomainInGracePeriod(domain)) {
-        await startGracePeriod(domain);
+    // The effective budget may have been crossed during this session without
+    // the limit alarm firing (e.g. it was cleared by this stop, or the weekly
+    // or group budget was the one that ran out). Never lose the block.
+    const context = await buildRuleBudgetContext(domain);
+    const immediateGroupBlock = consumeImmediateGroupBlock(domain);
+    if (context && context.budget.remainingSeconds <= 0) {
+        if (!immediateGroupBlock && !context.usage?.blocked && !isDomainInGracePeriod(domain)) {
+            await startGracePeriod(domain);
+        }
+        await redirectExhaustedGroupMembers(domain);
     }
+
+    // This member's in-flight time just became persisted; the group's other
+    // tracked members share the same budget, so rebuild their alarms.
+    await rescheduleGroupPeerAlarms(domain);
 
     console.log(`[TimeWarden] Stopped tracking ${domain} (+${elapsed.toFixed(1)}s)`);
 }
@@ -392,12 +470,18 @@ async function getEffectiveNotificationRules(domain: string): Promise<Notificati
 /**
  * Schedule alarms for notification rules and limit enforcement.
  * Called when tracking starts for a domain.
+ *
+ * Notification-rule thresholds are always derived from the rule's own daily
+ * limit snapshot. The limit-reached alarm, however, fires at the *effective*
+ * remaining time (the tightest of the daily, weekly and group budgets), so it
+ * agrees with the status and the block state.
  */
 async function scheduleTrackingAlarms(
     domain: string,
     currentTimeSpent: number,
     limitSeconds: number,
     firedNotifications: Record<string, boolean>,
+    effectiveRemainingSeconds: number,
 ): Promise<void> {
     const now = Date.now();
     const rules = await getEffectiveNotificationRules(domain);
@@ -423,13 +507,11 @@ async function scheduleTrackingAlarms(
         }
     }
 
-    // Limit reached alarm (unchanged)
-    const remaining = limitSeconds - currentTimeSpent;
-    if (remaining > 0) {
-        browser.alarms.create(`${ALARM_PREFIX.LIMIT_REACHED}${domain}`, {
-            when: now + remaining * 1000,
-        });
-    }
+    // Limit alarm at the effective remaining time (daily, weekly or group).
+    const delaySeconds = Math.max(0, effectiveRemainingSeconds);
+    browser.alarms.create(`${ALARM_PREFIX.LIMIT_REACHED}${domain}`, {
+        when: now + delaySeconds * 1000,
+    });
 }
 
 /**
@@ -478,13 +560,40 @@ export async function rescheduleTrackingAlarms(domain: string): Promise<void> {
     // but the alarms are scheduled against real elapsed usage.
     const elapsed = Math.max(0, (Date.now() - tracking.startedAt) / 1000);
 
+    // The effective limit includes this rule's own weekly/group budget and the
+    // in-flight time of every other tracked member of its group.
+    const context = await buildRuleBudgetContext(domain);
+
     await clearTrackingAlarms(domain);
     await scheduleTrackingAlarms(
         domain,
         usage.timeSpentSeconds + elapsed,
         usage.limitSeconds,
         usage.notifications,
+        context?.budget.remainingSeconds ?? usage.limitSeconds - usage.timeSpentSeconds - elapsed,
     );
+}
+
+/**
+ * Rebuild the alarms of the other tracked members of a rule's group.
+ *
+ * Several members can be tracked at once (for example one focused and one
+ * audible); the group budget counts their combined in-flight time, so every
+ * start or stop must refresh the peers' alarms.
+ */
+async function rescheduleGroupPeerAlarms(domain: string): Promise<void> {
+    const groups = await getGroups();
+    const group = groups.find(
+        (candidate) => candidate.enabled && candidate.members.includes(domain),
+    );
+    if (!group) return;
+
+    for (const member of group.members) {
+        if (member === domain) continue;
+        const tracking = activeTracking.get(member);
+        if (tracking?.startedAt == null) continue;
+        await rescheduleTrackingAlarms(member);
+    }
 }
 
 // ============================================================
@@ -557,14 +666,19 @@ async function handleLimitAlarmImpl(alarmName: string): Promise<void> {
  * Includes live elapsed time from any active tracking session.
  */
 export async function getStatusForDomain(domain: string): Promise<StatusResponse> {
-    const config = await getDomainConfig(domain);
+    const storage = await loadStorage();
+    const config = storage.domains.find((candidate) => candidate.domain === domain);
     if (!config) {
         return defaultStatusResponse(domain);
     }
 
-    const settings = await getGlobalSettings();
-    const date = getCurrentPeriodDate(config, settings.resetTime);
-    const usage = await getDomainUsage(domain, date);
+    const settings = storage.settings;
+    const now = new Date();
+    const date = getCurrentPeriodDate(config, settings.resetTime, now);
+    const usage =
+        storage.usage
+            .find((day) => day.date === date)
+            ?.domains.find((entry) => entry.domain === domain) ?? null;
 
     const tracking = activeTracking.get(domain);
     const isTracking = tracking?.startedAt != null;
@@ -581,27 +695,28 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         usage?.limitSeconds ?? getEffectiveLimit(config, getDayOfWeekForDate(date));
     const timeRemainingSeconds = Math.max(0, limitSeconds - timeSpentSeconds);
 
-    // Resolve why the site is blocked right now. Priority is limit > schedule
-    // > focus so the blocked page keeps its "Time's Up" view when several
-    // apply.
-    const now = new Date();
-    const windowState = isInBlockWindow(config.blockSchedules ?? [], now);
-    const isLimitBlocked = usage?.blocked ?? false;
-    const focus = getActiveFocus();
-    const isFocusBlocked = isFocusActive(focus, now.getTime());
+    const budget = computeBudget({
+        rule: config,
+        ruleUsage: usage,
+        usage: storage.usage,
+        groups: storage.groups,
+        periodDatesByRule: buildPeriodDatesByRule(storage.domains, settings.resetTime, now),
+        weekStartDay: settings.weekStartDay,
+        inFlightByRule: getInFlightSecondsByRule(now.getTime()),
+    });
 
-    let blockReason: BlockReason | null = null;
-    let blockedUntil: string | null = null;
-    if (isLimitBlocked) {
-        blockReason = 'limit';
-        blockedUntil = getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null;
-    } else if (windowState.active) {
-        blockReason = 'schedule';
-        blockedUntil = windowState.endsAt.toISOString();
-    } else if (isFocusBlocked && focus) {
-        blockReason = 'focus';
-        blockedUntil = new Date(focus.endsAt).toISOString();
-    }
+    // Resolve why the site is blocked right now. Priority is
+    // limit > weekly > group > schedule > focus so the blocked page keeps its
+    // strongest view when several apply. A rule's own grace shields only its
+    // own limit/weekly/group reason.
+    const state = await getRuleBlockState(domain, now);
+    const shielded =
+        state !== null &&
+        (state.reason === 'limit' || state.reason === 'weekly' || state.reason === 'group') &&
+        isDomainInGracePeriod(domain);
+    const isBlocked = state !== null && !shielded;
+    const blockReason: BlockReason | null = isBlocked ? state.reason : null;
+    const blockedUntil: string | null = isBlocked ? state.until : null;
 
     // Compute pause state
     const pauseInfo = getPauseState(
@@ -614,12 +729,24 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         domain,
         timeSpentSeconds: Math.floor(timeSpentSeconds),
         timeRemainingSeconds: Math.floor(timeRemainingSeconds),
+        effectiveRemainingSeconds: Math.floor(Math.max(0, budget.remainingSeconds)),
+        bindingBudget: budget.binding,
+        effectiveLimitSeconds: budget.limitSeconds,
+        weeklyRemainingSeconds:
+            budget.weeklyRemainingSeconds === null
+                ? null
+                : Math.floor(Math.max(0, budget.weeklyRemainingSeconds)),
+        groupRemainingSeconds:
+            budget.groupRemainingSeconds === null
+                ? null
+                : Math.floor(Math.max(0, budget.groupRemainingSeconds)),
+        groupName: budget.group?.name ?? null,
         limitSeconds,
         visitCount: usage?.visitCount ?? 0,
         sessionCount: usage?.sessions.length ?? 0,
         isPaused: pauseInfo.isPaused,
         pauseRemainingSeconds: pauseInfo.pauseRemainingSeconds,
-        isBlocked: isLimitBlocked || windowState.active || isFocusBlocked,
+        isBlocked,
         blockReason,
         blockedUntil,
         isTracking,
@@ -655,6 +782,12 @@ function defaultStatusResponse(domain: string): StatusResponse {
         domain,
         timeSpentSeconds: 0,
         timeRemainingSeconds: 0,
+        effectiveRemainingSeconds: 0,
+        bindingBudget: 'daily',
+        effectiveLimitSeconds: 0,
+        weeklyRemainingSeconds: null,
+        groupRemainingSeconds: null,
+        groupName: null,
         limitSeconds: 0,
         visitCount: 0,
         sessionCount: 0,

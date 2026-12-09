@@ -262,6 +262,24 @@ export function initTabTracker(cbs: TabTrackerCallbacks): void {
 }
 
 /**
+ * Get the seconds of unpersisted active tracking per rule.
+ *
+ * Shared by the block state and the alarm math so a budget is considered
+ * exhausted at exactly the same moment in both places.
+ */
+export function getInFlightSecondsByRule(nowMs: number = Date.now()): Record<string, number> {
+    const result: Record<string, number> = {};
+
+    for (const [rule, tracking] of activeTracking) {
+        if (tracking.startedAt == null) continue;
+        const elapsed = Math.max(0, (nowMs - tracking.startedAt) / 1000);
+        if (elapsed > 0) result[rule] = elapsed;
+    }
+
+    return result;
+}
+
+/**
  * Recover tab state from all currently open tabs.
  * Called on service worker startup/restart to rebuild the in-memory state.
  *
