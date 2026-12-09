@@ -47,6 +47,7 @@ function makeConfig(overrides: Partial<DomainConfig> = {}): DomainConfig {
     return {
         domain: 'example.com',
         dailyLimitSeconds: 1800,
+        weeklyLimitSeconds: null,
         enabled: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         pauseAllowanceSeconds: 300,
@@ -82,6 +83,7 @@ const settings: GlobalSettings = {
     notificationsEnabled: true,
     gracePeriodSeconds: 60,
     theme: 'system',
+    weekStartDay: '1',
     notificationRules: [],
 };
 

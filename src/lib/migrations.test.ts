@@ -15,7 +15,7 @@ describe('migrateData', () => {
         const result = migrateData(data, 1);
 
         expect(result).toEqual({
-            data: { domains: [], usage: [] },
+            data: { domains: [], usage: [], groups: [] },
             version: CURRENT_SCHEMA_VERSION,
         });
     });
@@ -156,6 +156,93 @@ describe('migration 1 -> 2', () => {
         const data = {
             domains: [{ domain: 'example.com' }],
             usage: [{ date: '2026-01-15', domains: [{ domain: 'example.com' }] }],
+        };
+
+        const once = step(data);
+        const twice = step(once);
+
+        expect(twice).toEqual(once);
+    });
+
+    it('returns non-object input unchanged', () => {
+        expect(step('not storage')).toBe('not storage');
+        expect(step(null)).toBeNull();
+    });
+});
+
+describe('migration 3 -> 4', () => {
+    const step = MIGRATIONS[3];
+
+    it('adds groups, a per-site weekly limit and the week start day', () => {
+        const data = {
+            domains: [
+                { domain: 'example.com', dailyLimitSeconds: 3600 },
+                { domain: 'other.com', dailyLimitSeconds: 60 },
+            ],
+            settings: { resetTime: '04:00' },
+        };
+
+        const migrated = step(data) as {
+            groups: unknown[];
+            domains: Array<Record<string, unknown>>;
+            settings: Record<string, unknown>;
+        };
+
+        expect(migrated.groups).toEqual([]);
+        expect(migrated.domains).toEqual([
+            { domain: 'example.com', dailyLimitSeconds: 3600, weeklyLimitSeconds: null },
+            { domain: 'other.com', dailyLimitSeconds: 60, weeklyLimitSeconds: null },
+        ]);
+        expect(migrated.settings).toEqual({ resetTime: '04:00', weekStartDay: '1' });
+    });
+
+    it('does not overwrite values that are already present', () => {
+        const groups = [
+            {
+                id: 'g1',
+                name: 'Social',
+                members: ['example.com'],
+                dailyLimitSeconds: 1800,
+                weeklyLimitSeconds: null,
+                enabled: true,
+            },
+        ];
+        const data = {
+            groups,
+            domains: [{ domain: 'example.com', weeklyLimitSeconds: 7200 }],
+            settings: { resetTime: '04:00', weekStartDay: '0' },
+        };
+
+        const migrated = step(data) as {
+            groups: unknown[];
+            domains: Array<{ weeklyLimitSeconds: number }>;
+            settings: { weekStartDay: string };
+        };
+
+        expect(migrated.groups).toEqual(groups);
+        expect(migrated.domains[0].weeklyLimitSeconds).toBe(7200);
+        expect(migrated.settings.weekStartDay).toBe('0');
+    });
+
+    it('leaves settings and domains untouched when they are absent', () => {
+        const migrated = step({ usage: [] }) as Record<string, unknown>;
+
+        expect(migrated).toEqual({ usage: [], groups: [] });
+    });
+
+    it('leaves non-object entries untouched', () => {
+        const data = { domains: [null, 'nope', 42, { domain: 'example.com' }] };
+
+        const migrated = step(data) as { domains: unknown[] };
+
+        expect(migrated.domains.slice(0, 3)).toEqual([null, 'nope', 42]);
+        expect(migrated.domains[3]).toMatchObject({ weeklyLimitSeconds: null });
+    });
+
+    it('is idempotent', () => {
+        const data = {
+            domains: [{ domain: 'example.com' }],
+            settings: { resetTime: '04:00' },
         };
 
         const once = step(data);

@@ -48,9 +48,31 @@ export interface BlockSchedule {
 
 /**
  * Why a site is currently blocked. When several reasons apply the priority is
- * `limit` > `schedule` > `focus`.
+ * `limit` > `weekly` > `group` > `schedule` > `focus`.
  */
-export type BlockReason = 'limit' | 'schedule' | 'focus';
+export type BlockReason = 'limit' | 'weekly' | 'group' | 'schedule' | 'focus';
+
+/**
+ * A named group of site rules that share a daily and/or weekly time budget.
+ *
+ * Members contribute their usage to the group budget, but each member keeps
+ * its own daily period: a rule's time is always taken from that rule's current
+ * period date, which may differ between members when reset times differ.
+ */
+export interface SiteGroup {
+    /** Unique identifier (generated with `crypto.randomUUID()`) */
+    id: string;
+    /** Display name, 1-40 characters after trimming, unique ignoring case */
+    name: string;
+    /** Member site rule patterns. A rule may belong to at most one group. */
+    members: string[];
+    /** Shared daily budget in seconds (null = no group daily limit) */
+    dailyLimitSeconds: number | null;
+    /** Shared weekly budget in seconds (null = no group weekly limit) */
+    weeklyLimitSeconds: number | null;
+    /** Whether the group budget is enforced */
+    enabled: boolean;
+}
 
 /** Per-day override for a domain's limit and/or reset time */
 export interface DayOverride {
@@ -69,6 +91,8 @@ export interface DomainConfig {
     domain: string;
     /** Default daily limit in seconds */
     dailyLimitSeconds: number;
+    /** Optional weekly limit in seconds for this rule alone (null = none) */
+    weeklyLimitSeconds: number | null;
     /** Whether tracking is active */
     enabled: boolean;
     /** ISO 8601 timestamp when this domain was added */
@@ -152,6 +176,8 @@ export interface GlobalSettings {
     gracePeriodSeconds: number;
     /** UI theme preference */
     theme: 'light' | 'dark' | 'system';
+    /** Day the weekly budget window starts on (default: Monday) */
+    weekStartDay: DayOfWeek;
     /** Global default notification rules */
     notificationRules: NotificationRule[];
 }
@@ -229,6 +255,8 @@ export interface StorageSchema {
     usage: DailyUsage[];
     /** Global settings */
     settings: GlobalSettings;
+    /** Shared site groups */
+    groups: SiteGroup[];
     /** Runtime state that outlives an event-page restart (storage.local only) */
     runtimeState?: RuntimeState;
 }
@@ -272,7 +300,9 @@ export type Message =
     | { type: 'IMPORT_DATA'; backupJson: string; includeUsage: boolean }
     | { type: 'START_FOCUS'; minutes: number }
     | { type: 'END_FOCUS' }
-    | { type: 'GET_FOCUS_STATE' };
+    | { type: 'GET_FOCUS_STATE' }
+    | { type: 'SAVE_GROUP'; group: SiteGroup }
+    | { type: 'REMOVE_GROUP'; id: string };
 
 /** Response for the blocked page stats query */
 export interface BlockedStatusResponse {
@@ -288,12 +318,26 @@ export interface BlockedStatusResponse {
     blockReason: BlockReason | null;
     /** ISO 8601 timestamp when the current block ends (null when not blocked) */
     blockedUntil: string | null;
+    /** Name of the site group the rule belongs to, if any */
+    groupName: string | null;
 }
 
 export interface StatusResponse {
     domain: string;
     timeSpentSeconds: number;
     timeRemainingSeconds: number;
+    /** Smallest remaining time across the daily, weekly and group budgets */
+    effectiveRemainingSeconds: number;
+    /** Which budget is currently the tightest */
+    bindingBudget: 'daily' | 'weekly' | 'group' | 'groupWeekly';
+    /** Total size of the binding budget (used for progress display) */
+    effectiveLimitSeconds: number;
+    /** Remaining time in this rule's own weekly budget (null = no weekly limit) */
+    weeklyRemainingSeconds: number | null;
+    /** Remaining time in the group's shared daily budget (null = no group daily limit) */
+    groupRemainingSeconds: number | null;
+    /** Name of the site group the rule belongs to, if any */
+    groupName: string | null;
     limitSeconds: number;
     visitCount: number;
     sessionCount: number;

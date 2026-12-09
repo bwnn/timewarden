@@ -82,6 +82,7 @@ describe('filterByRange', () => {
             {
                 domain: 'a.com',
                 dailyLimitSeconds: 1800,
+                weeklyLimitSeconds: null,
                 enabled: true,
                 createdAt: '2026-01-01T00:00:00.000Z',
                 pauseAllowanceSeconds: 60,
@@ -110,6 +111,7 @@ describe('getTodayUsage', () => {
     const config = (domain: string, resetTime: string | null = null): DomainConfig => ({
         domain,
         dailyLimitSeconds: 1800,
+        weeklyLimitSeconds: null,
         enabled: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         pauseAllowanceSeconds: 60,

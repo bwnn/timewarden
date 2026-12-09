@@ -14,9 +14,12 @@ import {
     MAX_PAUSE_DELAY_SECONDS,
     MAX_PAUSES_PER_PERIOD,
     MAX_USAGE_DAYS,
+    MAX_WEEKLY_LIMIT_SECONDS,
     MIN_PAUSE_DELAY_SECONDS,
+    MIN_WEEKLY_LIMIT_SECONDS,
 } from './constants';
 import { isValidRulePattern } from './domain-matcher';
+import { validateGroup } from './groups';
 import { CURRENT_SCHEMA_VERSION, migrateData } from './migrations';
 import type {
     BlockSchedule,
@@ -28,6 +31,7 @@ import type {
     GlobalSettings,
     NotificationRule,
     Session,
+    SiteGroup,
     StorageSchema,
 } from './types';
 
@@ -44,6 +48,7 @@ export interface BackupFile {
         domains: DomainConfig[];
         settings: GlobalSettings;
         usage: DailyUsage[];
+        groups: SiteGroup[];
     };
 }
 
@@ -82,6 +87,7 @@ export function buildBackup(
             domains: structuredClone(storage.domains),
             settings: structuredClone(storage.settings),
             usage: structuredClone(storage.usage),
+            groups: structuredClone(storage.groups),
         },
     };
 }
@@ -158,6 +164,11 @@ function parseBackupValue(raw: unknown): BackupFile {
 
     const exportedAt = readExportedAt(raw.exportedAt);
 
+    const domains = validateDomains(data.domains);
+    const settings = validateSettings(data.settings);
+    const usage = validateUsage(data.usage);
+    const groups = validateGroups(data.groups, domains);
+
     return {
         format: BACKUP_FORMAT,
         schemaVersion,
@@ -165,9 +176,10 @@ function parseBackupValue(raw: unknown): BackupFile {
         extensionVersion:
             typeof raw.extensionVersion === 'string' ? raw.extensionVersion : 'unknown',
         data: {
-            domains: validateDomains(data.domains),
-            settings: validateSettings(data.settings),
-            usage: validateUsage(data.usage),
+            domains,
+            settings,
+            usage,
+            groups,
         },
     };
 }
@@ -221,6 +233,8 @@ function validateDomain(value: unknown, index: number, seen: Set<string>): Domai
     if (dailyLimitSeconds < 1 || dailyLimitSeconds > MAX_LIMIT_SECONDS) {
         throw new Error(`${itemLabel}: daily limit must be between 1 second and 24 hours.`);
     }
+
+    const weeklyLimitSeconds = readNullableWeeklyLimit(value.weeklyLimitSeconds, itemLabel);
 
     const pauseAllowanceSeconds = readNumber(
         value.pauseAllowanceSeconds,
@@ -281,6 +295,7 @@ function validateDomain(value: unknown, index: number, seen: Set<string>): Domai
     const config: DomainConfig = {
         domain,
         dailyLimitSeconds,
+        weeklyLimitSeconds,
         enabled: readBoolean(value.enabled, `${itemLabel}: "enabled"`),
         createdAt,
         pauseAllowanceSeconds,
@@ -395,6 +410,39 @@ function validateBlockSchedules(value: unknown, label: string): BlockSchedule[] 
 }
 
 // ============================================================
+// Group validation
+// ============================================================
+
+function validateGroups(value: unknown, domains: DomainConfig[]): SiteGroup[] {
+    // Older backups predate groups; the v4 migration adds an empty list.
+    if (value === undefined || value === null) return [];
+
+    if (!Array.isArray(value)) {
+        throw new Error('Groups must be a list.');
+    }
+
+    const knownRules = new Set(domains.map((domain) => domain.domain));
+    const groups: SiteGroup[] = [];
+
+    value.forEach((rawGroup, index) => {
+        const label = `Group #${index + 1}`;
+        const result = validateGroup(rawGroup, {
+            knownRules,
+            otherGroups: groups,
+            isNew: true,
+        });
+
+        if (!result.ok) {
+            throw new Error(`${label}: ${result.error}`);
+        }
+
+        groups.push(result.group);
+    });
+
+    return groups;
+}
+
+// ============================================================
 // Settings validation
 // ============================================================
 
@@ -423,6 +471,7 @@ function validateSettings(value: unknown): GlobalSettings {
         ),
         gracePeriodSeconds,
         theme: theme as GlobalSettings['theme'],
+        weekStartDay: readWeekStartDay(value.weekStartDay),
         notificationRules: validateRules(value.notificationRules, 'Settings: notification rules'),
     };
 }
@@ -700,6 +749,28 @@ function readTime(value: unknown, label: string): string {
         throw new Error(`${label} must be in HH:MM format.`);
     }
     return value;
+}
+
+function readNullableWeeklyLimit(value: unknown, label: string): number | null {
+    if (value === undefined || value === null) return null;
+
+    const limit = readNumber(value, `${label}: weekly limit`);
+    if (
+        !Number.isInteger(limit) ||
+        limit < MIN_WEEKLY_LIMIT_SECONDS ||
+        limit > MAX_WEEKLY_LIMIT_SECONDS
+    ) {
+        throw new Error(`${label}: weekly limit must be between 1 minute and 7 days.`);
+    }
+    return limit;
+}
+
+function readWeekStartDay(value: unknown): DayOfWeek {
+    if (value === undefined || value === null) return '1';
+    if (typeof value !== 'string' || !DAY_KEYS.has(value)) {
+        throw new Error('Settings: week start day must be a day of the week (0-6).');
+    }
+    return value as DayOfWeek;
 }
 
 function readNullableTime(value: unknown, label: string): string | null {
