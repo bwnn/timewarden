@@ -360,6 +360,8 @@ async function handleSave() {
               <div class="ml-6 w-28">
                 <TimePicker
                   value={config.resetTime ?? globalResetTime}
+                  id="domain-reset-time-{mode}"
+                  ariaLabel="Custom reset time"
                   onchange={handleResetChange}
                 />
               </div>

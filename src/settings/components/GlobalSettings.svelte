@@ -87,7 +87,11 @@ function handleRulesChange(rules: NotificationRule[]) {
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">When daily limits reset for all domains (unless overridden)</p>
       </div>
       <div class="w-28">
-        <TimePicker value={resetTime} onchange={(v) => (resetTime = v)} />
+        <TimePicker
+          value={resetTime}
+          id="global-reset-time"
+          onchange={(v) => (resetTime = v)}
+        />
       </div>
     </div>
 

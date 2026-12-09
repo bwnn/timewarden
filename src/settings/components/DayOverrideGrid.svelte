@@ -221,6 +221,8 @@ function handleLimitSecsChange(day: DayOfWeek, newSecs: number) {
           <div class="w-28">
             <TimePicker
               value={getResetTime(day)}
+              id="reset-override-{day}"
+              ariaLabel="Reset time for {getDayShortName(day)}"
               onchange={(v) => setResetOverride(day, v)}
             />
           </div>
