@@ -474,6 +474,99 @@ describe('parseBackup', () => {
             );
         });
     });
+
+    describe('blocked hours', () => {
+        function makeWindow(overrides: Record<string, unknown> = {}) {
+            return {
+                id: 'window-1',
+                days: ['1', '2', '3'],
+                start: '09:00',
+                end: '17:00',
+                ...overrides,
+            };
+        }
+
+        function backupWithWindows(windows: unknown[]) {
+            return makeBackup({
+                schemaVersion: 3,
+                data: {
+                    ...makeBackup().data,
+                    domains: [makeDomain({ blockSchedules: windows })],
+                },
+            });
+        }
+
+        it('defaults to an empty list when the field is missing', () => {
+            expect(
+                parseOk(makeBackup({ schemaVersion: 3 })).data.domains[0].blockSchedules,
+            ).toEqual([]);
+        });
+
+        it('accepts valid windows', () => {
+            const backup = parseOk(
+                backupWithWindows([
+                    makeWindow(),
+                    makeWindow({ id: 'window-2', days: ['5'], start: '22:00', end: '02:00' }),
+                ]),
+            );
+
+            expect(backup.data.domains[0].blockSchedules).toEqual([
+                { id: 'window-1', days: ['1', '2', '3'], start: '09:00', end: '17:00' },
+                { id: 'window-2', days: ['5'], start: '22:00', end: '02:00' },
+            ]);
+        });
+
+        it('rejects a window without a day', () => {
+            expect(parseError(backupWithWindows([makeWindow({ days: [] })]))).toContain(
+                'select at least one day',
+            );
+        });
+
+        it('rejects duplicate days', () => {
+            expect(parseError(backupWithWindows([makeWindow({ days: ['1', '1'] })]))).toContain(
+                'listed more than once',
+            );
+        });
+
+        it('rejects a day outside 0-6', () => {
+            expect(parseError(backupWithWindows([makeWindow({ days: ['7'] })]))).toContain(
+                'days must be between 0 (Sunday) and 6',
+            );
+        });
+
+        it.each([
+            ['start', '9:00'],
+            ['start', '24:00'],
+            ['end', '17:60'],
+            ['end', 'nope'],
+        ])('rejects a malformed %s time (%s)', (field, time) => {
+            expect(parseError(backupWithWindows([makeWindow({ [field]: time })]))).toContain(
+                'must be in HH:MM format',
+            );
+        });
+
+        it('rejects a window whose start equals its end', () => {
+            expect(
+                parseError(backupWithWindows([makeWindow({ start: '09:00', end: '09:00' })])),
+            ).toContain('start and end times must differ');
+        });
+
+        it('rejects a window without an id', () => {
+            expect(parseError(backupWithWindows([makeWindow({ id: '' })]))).toContain(
+                'missing window id',
+            );
+        });
+
+        it('rejects more than 10 windows', () => {
+            const windows = Array.from({ length: 11 }, (_, index) =>
+                makeWindow({ id: `window-${index}` }),
+            );
+
+            expect(parseError(backupWithWindows(windows))).toContain(
+                'at most 10 blocked-hours windows',
+            );
+        });
+    });
 });
 
 describe('summarizeBackup', () => {
@@ -499,7 +592,7 @@ describe('buildBackup', () => {
 
         const backup = buildBackup(storage, '1.2.3', new Date('2026-03-01T00:00:00.000Z'));
 
-        expect(backup.schemaVersion).toBe(2);
+        expect(backup.schemaVersion).toBe(3);
         expect(backup.exportedAt).toBe('2026-03-01T00:00:00.000Z');
         expect(backup.extensionVersion).toBe('1.2.3');
         expect('runtimeState' in backup.data).toBe(false);

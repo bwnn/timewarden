@@ -169,3 +169,55 @@ describe('migration 1 -> 2', () => {
         expect(step(null)).toBeNull();
     });
 });
+
+describe('migration 2 -> 3', () => {
+    const step = MIGRATIONS[2];
+
+    it('adds an empty blocked-hours list to every domain', () => {
+        const data = {
+            domains: [
+                { domain: 'example.com', dailyLimitSeconds: 3600 },
+                { domain: 'other.com', dailyLimitSeconds: 60 },
+            ],
+        };
+
+        const migrated = step(data) as typeof data;
+
+        expect(migrated.domains).toEqual([
+            { domain: 'example.com', dailyLimitSeconds: 3600, blockSchedules: [] },
+            { domain: 'other.com', dailyLimitSeconds: 60, blockSchedules: [] },
+        ]);
+    });
+
+    it('does not overwrite an existing window list', () => {
+        const windows = [{ id: 'w1', days: ['1'], start: '09:00', end: '17:00' }];
+        const data = { domains: [{ domain: 'example.com', blockSchedules: windows }] };
+
+        const migrated = step(data) as typeof data;
+
+        expect(migrated.domains[0].blockSchedules).toEqual(windows);
+    });
+
+    it('leaves non-object entries untouched', () => {
+        const data = { domains: [null, 'nope', 42, { domain: 'example.com' }] };
+
+        const migrated = step(data) as { domains: unknown[] };
+
+        expect(migrated.domains.slice(0, 3)).toEqual([null, 'nope', 42]);
+        expect(migrated.domains[3]).toMatchObject({ blockSchedules: [] });
+    });
+
+    it('is idempotent', () => {
+        const data = { domains: [{ domain: 'example.com' }] };
+
+        const once = step(data);
+        const twice = step(once);
+
+        expect(twice).toEqual(once);
+    });
+
+    it('returns non-object input unchanged', () => {
+        expect(step('not storage')).toBe('not storage');
+        expect(step(null)).toBeNull();
+    });
+});

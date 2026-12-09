@@ -34,6 +34,22 @@ export function parseNotifyRuleAlarmName(
     return { ruleId, domain };
 }
 
+/** Build a blocked-hours boundary alarm name: `schedule-{domain}`. */
+export function scheduleAlarmName(domain: string): string {
+    return `${ALARM_PREFIX.SCHEDULE}${domain}`;
+}
+
+/** Whether an alarm is a blocked-hours boundary alarm. */
+export function isScheduleAlarm(alarmName: string): boolean {
+    return alarmName.startsWith(ALARM_PREFIX.SCHEDULE);
+}
+
+/** Parse a blocked-hours alarm name into its site pattern, or null. */
+export function domainForScheduleAlarm(alarmName: string): string | null {
+    if (!isScheduleAlarm(alarmName)) return null;
+    return alarmName.slice(ALARM_PREFIX.SCHEDULE.length) || null;
+}
+
 /**
  * Site pattern encoded in an alarm name, for alarm types that must not outlive
  * their domain. Returns null for unrelated alarms (badge refresh, pause, grace).
@@ -47,6 +63,9 @@ export function domainForAlarm(alarmName: string): string | null {
     }
     if (alarmName.startsWith(ALARM_PREFIX.NOTIFY_RULE)) {
         return parseNotifyRuleAlarmName(alarmName)?.domain ?? null;
+    }
+    if (isScheduleAlarm(alarmName)) {
+        return domainForScheduleAlarm(alarmName);
     }
     return null;
 }
