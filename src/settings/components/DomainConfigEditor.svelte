@@ -51,6 +51,7 @@ const defaultNewConfig: DomainConfig = {
     maxPausesPerPeriod: DEFAULT_MAX_PAUSES_PER_PERIOD,
     resetTime: null,
     dayOverrides: {},
+    blockSchedules: [],
     useGlobalNotifications: true,
 };
 

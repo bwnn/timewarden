@@ -27,6 +27,28 @@ export interface NotificationRule {
 /** Day of week: 0=Sunday ... 6=Saturday */
 export type DayOfWeek = '0' | '1' | '2' | '3' | '4' | '5' | '6';
 
+/**
+ * A recurring blocked-hours window in local time.
+ *
+ * The window repeats on every listed day, from `start` until `end`. Both times
+ * are "HH:MM". When `end` is at or before `start` the window crosses midnight:
+ * it starts on a listed day and ends on the following day at `end`.
+ * `start === end` is not a valid window.
+ */
+export interface BlockSchedule {
+    /** Unique identifier (generated with `crypto.randomUUID()`) */
+    id: string;
+    /** Days the window starts on: 0=Sunday ... 6=Saturday */
+    days: DayOfWeek[];
+    /** Start time, "HH:MM" */
+    start: string;
+    /** End time, "HH:MM" */
+    end: string;
+}
+
+/** Why a site is currently blocked. */
+export type BlockReason = 'limit' | 'schedule';
+
 /** Per-day override for a domain's limit and/or reset time */
 export interface DayOverride {
     /** Override daily limit for this day in seconds (omit = use domain default) */
@@ -58,6 +80,8 @@ export interface DomainConfig {
     resetTime: string | null;
     /** Per-day config overrides */
     dayOverrides: Partial<Record<DayOfWeek, DayOverride>>;
+    /** Recurring blocked-hours windows for this site */
+    blockSchedules: BlockSchedule[];
     /** Whether to use global notification rules (true) or domain-specific (false) */
     useGlobalNotifications: boolean;
     /** Per-domain notification rules (only used when useGlobalNotifications is false) */
@@ -240,6 +264,10 @@ export interface BlockedStatusResponse {
     longestSessionSeconds: number;
     resetTime: string;
     blockedAt: string | null;
+    /** Why the site is blocked, or null when it is not */
+    blockReason: BlockReason | null;
+    /** ISO 8601 timestamp when the current block ends (null when not blocked) */
+    blockedUntil: string | null;
 }
 
 export interface StatusResponse {
@@ -252,6 +280,10 @@ export interface StatusResponse {
     isPaused: boolean;
     pauseRemainingSeconds: number;
     isBlocked: boolean;
+    /** Why the site is currently blocked, or null when it is not */
+    blockReason: BlockReason | null;
+    /** ISO 8601 timestamp when the current block ends (null when not blocked) */
+    blockedUntil: string | null;
     isTracking: boolean;
     trackingReason: 'focused' | 'audible' | null;
     /** Whether this domain is currently in its grace period (limit reached, not yet blocked) */

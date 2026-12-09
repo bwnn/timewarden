@@ -52,6 +52,7 @@ function makeConfig(overrides: Partial<DomainConfig> = {}): DomainConfig {
         maxPausesPerPeriod: 0,
         resetTime: null,
         dayOverrides: {},
+        blockSchedules: [],
         useGlobalNotifications: true,
         ...overrides,
     };
