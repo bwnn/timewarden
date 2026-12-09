@@ -135,13 +135,6 @@ export async function getRuleBlockState(
             .find((day) => day.date === date)
             ?.domains.find((domain) => domain.domain === rule) ?? null;
 
-    if (usage?.blocked) {
-        return {
-            reason: 'limit',
-            until: getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null,
-        };
-    }
-
     const budget = computeBudget({
         rule: config,
         ruleUsage: usage,
@@ -162,30 +155,48 @@ export async function getRuleBlockState(
             budget.groupWeeklyRemainingSeconds != null &&
             budget.groupWeeklyRemainingSeconds <= 0);
 
-    if (weeklyExhausted) {
-        return {
-            reason: 'weekly',
-            until:
-                getNextWeekStartReset(
-                    config,
-                    settings.resetTime,
-                    settings.weekStartDay,
-                    now,
-                )?.toISOString() ?? null,
-        };
-    }
+    const weeklyState: RuleBlockState | null = weeklyExhausted
+        ? {
+              reason: 'weekly',
+              until:
+                  getNextWeekStartReset(
+                      config,
+                      settings.resetTime,
+                      settings.weekStartDay,
+                      now,
+                  )?.toISOString() ?? null,
+          }
+        : null;
 
-    if (
+    const groupState: RuleBlockState | null =
         group != null &&
         group.dailyLimitSeconds != null &&
         budget.groupRemainingSeconds != null &&
         budget.groupRemainingSeconds <= 0
-    ) {
-        return {
-            reason: 'group',
-            until: getEarliestGroupReset(group, storage.domains, settings, now),
+            ? {
+                  reason: 'group',
+                  until: getEarliestGroupReset(group, storage.domains, settings, now),
+              }
+            : null;
+
+    if (usage?.blocked) {
+        // The stored flag records that a budget ran out for this rule during
+        // this period (any budget: blockDomain runs after the grace period for
+        // all of them). Report the budget that actually ran out — the rule's
+        // own daily limit first, then weekly, then group — so the blocked page
+        // and popup name the right cause. If none is exhausted any more (e.g.
+        // a group limit was raised afterwards), the block still holds for the
+        // rest of the period as a limit block.
+        const limitState: RuleBlockState = {
+            reason: 'limit',
+            until: getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null,
         };
+        if (usage.timeSpentSeconds >= usage.limitSeconds) return limitState;
+        return weeklyState ?? groupState ?? limitState;
     }
+
+    if (weeklyState) return weeklyState;
+    if (groupState) return groupState;
 
     const window = isInBlockWindow(config.blockSchedules ?? [], now);
     if (window.active) {

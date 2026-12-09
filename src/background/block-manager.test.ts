@@ -480,18 +480,82 @@ describe('getRuleBlockState', () => {
         });
     });
 
-    it('keeps the limit above weekly', async () => {
-        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+    /** Mark today's (2026-01-16) usage for DOMAIN as blocked, with overrides. */
+    function blockToday(overrides: Partial<DomainUsage> = {}): void {
         const current = (storageData.usage as Array<{ date: string; domains: DomainUsage[] }>).find(
             (day) => day.date === '2026-01-16',
         );
-        if (current) {
-            current.domains[0] = {
-                ...current.domains[0],
+        const index = current?.domains.findIndex((d) => d.domain === DOMAIN) ?? -1;
+        if (current && index >= 0) {
+            current.domains[index] = {
+                ...(current.domains[index] as DomainUsage),
                 blocked: true,
                 blockedAt: '2026-01-16T09:00:00.000Z',
+                ...overrides,
             };
         }
+    }
+
+    it('keeps the limit above weekly when the daily limit ran out', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        blockToday({ timeSpentSeconds: 1800 });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'limit',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('names the weekly budget when it caused the stored block', async () => {
+        // Daily usage (100s) is well under the daily limit; the weekly limit ran out.
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        blockToday();
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'weekly',
+            until: new Date(2026, 0, 19, 0, 0).toISOString(),
+        });
+    });
+
+    it('names the group budget when it caused the stored block', async () => {
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+        blockToday();
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'group',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('keeps a stored block as a limit block once no budget is exhausted', async () => {
+        // Blocked earlier by the group, then the group limit was raised.
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup({ dailyLimitSeconds: 3600 })];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+        blockToday();
         vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
 
         expect(await getRuleBlockState(DOMAIN)).toEqual({
