@@ -17,8 +17,7 @@
 import { domainForAlarm, isFocusEndAlarm, isScheduleAlarm } from '$lib/alarm-names';
 import { type BackupFile, buildBackup, mergeImportedUsage, parseBackup } from '$lib/backup';
 import { ALARM_PREFIX } from '$lib/constants';
-import { isFocusActive } from '$lib/focus';
-import { isInBlockWindow } from '$lib/schedule';
+import { validateGroup } from '$lib/groups';
 import type {
     BlockedStatusResponse,
     BlockReason,
@@ -40,17 +39,17 @@ const BADGE_REFRESH_ALARM = 'badge-refresh';
  */
 const VISITS_RECOVERED_KEY = 'visitsRecoveredThisSession';
 
-import { getCurrentPeriodDate, getNextResetDate } from '$lib/utils';
+import { getCurrentPeriodDate } from '$lib/utils';
 import {
     clearAllGracePeriods,
     enforceExistingBlocks,
+    getRuleBlockState,
     handleGraceEndAlarm,
     handleNavigationCheck,
     isGraceEndAlarm,
     restoreGraceState,
 } from './block-manager';
 import { endFocus, getFocusStateResponse, restoreFocusState, startFocus } from './focus-manager';
-import { getActiveFocus } from './focus-state';
 import { initNotificationClickHandler } from './notification-manager';
 import {
     checkMissedResets,
@@ -69,12 +68,16 @@ import {
     getDomainConfigs,
     getDomainUsage,
     getGlobalSettings,
+    getGroups,
     loadStorage,
     removeDomainConfig,
+    removeDomainFromGroups,
+    removeGroup,
     replaceStorageData,
     runStorageMigrations,
     saveDomainConfig,
     saveGlobalSettings,
+    saveGroup,
 } from './storage-manager';
 import {
     activeTracking,
@@ -276,6 +279,7 @@ async function applyImportedBackup(
         domains: backup.data.domains,
         settings: backup.data.settings,
         usage,
+        groups: backup.data.groups,
     });
 
     // 4. Rebuild runtime state from the new configuration.
@@ -393,11 +397,46 @@ browser.runtime.onMessage.addListener(
             case 'REMOVE_DOMAIN':
                 return safeHandler(async () => {
                     await removeDomainConfig(message.domain);
+                    // A removed rule must also leave its group, or it would keep
+                    // counting toward a budget nobody can spend.
+                    await removeDomainFromGroups(message.domain);
                     // Domain removed — refresh cache, re-scan tabs, clear its alarms
                     await refreshTrackedDomains();
                     await recoverTabState();
                     await browser.alarms.clear(`${ALARM_PREFIX.RESET}${message.domain}`);
                     await rescheduleScheduleAlarm(message.domain);
+                    scheduleReevaluation();
+                    return { success: true };
+                });
+
+            case 'SAVE_GROUP':
+                return safeHandler(async () => {
+                    const [domains, groups] = await Promise.all([getDomainConfigs(), getGroups()]);
+                    const result = validateGroup(message.group, {
+                        knownRules: new Set(domains.map((domain) => domain.domain)),
+                        otherGroups: groups.filter((group) => group.id !== message.group.id),
+                        isNew: !groups.some((group) => group.id === message.group.id),
+                    });
+                    if (!result.ok) {
+                        return { error: result.error, type: 'SAVE_GROUP' };
+                    }
+
+                    await saveGroup(result.group);
+                    // Group membership changes which budgets apply to tracked
+                    // rules, so refresh caches, rebuild every tracked alarm,
+                    // block any tab that is already over budget, and reevaluate.
+                    await refreshTrackedDomains();
+                    await rescheduleTrackedDomainAlarms();
+                    await enforceExistingBlocks();
+                    scheduleReevaluation();
+                    return { success: true };
+                });
+
+            case 'REMOVE_GROUP':
+                return safeHandler(async () => {
+                    await removeGroup(message.id);
+                    await refreshTrackedDomains();
+                    await rescheduleTrackedDomainAlarms();
                     scheduleReevaluation();
                     return { success: true };
                 });
@@ -447,6 +486,7 @@ browser.runtime.onMessage.addListener(
                         usage: storage.usage,
                         domains: storage.domains,
                         settings: storage.settings,
+                        groups: storage.groups,
                     };
                 });
 
@@ -525,31 +565,22 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
             blockedAt: null,
             blockReason: null,
             blockedUntil: null,
+            groupName: null,
         };
     }
 
     const settings = await getGlobalSettings();
     const now = new Date();
     const date = getCurrentPeriodDate(config, settings.resetTime, now);
-    const usage = await getDomainUsage(domain, date);
+    const [usage, groups, state] = await Promise.all([
+        getDomainUsage(domain, date),
+        getGroups(),
+        getRuleBlockState(domain, now),
+    ]);
+    const groupName = groups.find((group) => group.members.includes(domain))?.name ?? null;
 
-    // Resolve the current block reason the same way StatusResponse does.
-    // Priority: limit > schedule > focus.
-    const windowState = isInBlockWindow(config.blockSchedules ?? [], now);
-    const focus = getActiveFocus();
-    const isFocusBlocked = isFocusActive(focus, now.getTime());
-    let blockReason: BlockReason | null = null;
-    let blockedUntil: string | null = null;
-    if (usage?.blocked) {
-        blockReason = 'limit';
-        blockedUntil = getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null;
-    } else if (windowState.active) {
-        blockReason = 'schedule';
-        blockedUntil = windowState.endsAt.toISOString();
-    } else if (isFocusBlocked && focus) {
-        blockReason = 'focus';
-        blockedUntil = new Date(focus.endsAt).toISOString();
-    }
+    const blockReason: BlockReason | null = state?.reason ?? null;
+    const blockedUntil: string | null = state?.until ?? null;
 
     if (!usage) {
         return {
@@ -563,6 +594,7 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
             blockedAt: null,
             blockReason,
             blockedUntil,
+            groupName,
         };
     }
 
@@ -585,6 +617,7 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
         blockedAt: usage.blockedAt,
         blockReason,
         blockedUntil,
+        groupName,
     };
 }
 

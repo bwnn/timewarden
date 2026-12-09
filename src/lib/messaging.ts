@@ -14,6 +14,7 @@ import type {
     GlobalSettings,
     Message,
     PauseToggleResponse,
+    SiteGroup,
     StatusResponse,
 } from './types';
 
@@ -35,6 +36,7 @@ export interface DashboardData {
     usage: DailyUsage[];
     domains: DomainConfig[];
     settings: GlobalSettings;
+    groups: SiteGroup[];
 }
 
 /** Result of a completed import. */
@@ -105,6 +107,14 @@ export async function removeDomain(domain: string): Promise<{ success: boolean }
 
 export async function saveGlobalSettings(settings: GlobalSettings): Promise<{ success: boolean }> {
     return sendMessage<{ success: boolean }>({ type: 'SAVE_GLOBAL_SETTINGS', settings });
+}
+
+export async function saveGroup(group: SiteGroup): Promise<{ success: boolean }> {
+    return sendMessage<{ success: boolean }>({ type: 'SAVE_GROUP', group });
+}
+
+export async function removeGroup(id: string): Promise<{ success: boolean }> {
+    return sendMessage<{ success: boolean }>({ type: 'REMOVE_GROUP', id });
 }
 
 export async function getBlockedStatus(domain: string): Promise<BlockedStatusResponse> {
