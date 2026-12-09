@@ -1,10 +1,13 @@
 <script lang="ts">
 import { onDestroy, onMount } from 'svelte';
+import { getWeekStartDate, ruleWeeklyUsage } from '$lib/budget';
 import {
     getDashboardData,
     removeDomain as removeDomainMsg,
+    removeGroup as removeGroupMsg,
     saveDomainConfig as saveDomainConfigMsg,
     saveGlobalSettings as saveGlobalSettingsMsg,
+    saveGroup as saveGroupMsg,
 } from '$lib/messaging';
 import { applyTheme, initTheme } from '$lib/theme';
 import type {
@@ -12,6 +15,7 @@ import type {
     DayOfWeek,
     DomainConfig,
     GlobalSettings as GlobalSettingsType,
+    SiteGroup,
 } from '$lib/types';
 import { getCurrentPeriodDate } from '$lib/utils';
 import BackupRestore from './components/BackupRestore.svelte';
@@ -20,6 +24,7 @@ import DestructiveConfirmDialog from './components/DestructiveConfirmDialog.svel
 import DomainCard from './components/DomainCard.svelte';
 import DomainConfigEditor from './components/DomainConfigEditor.svelte';
 import GlobalSettingsComp from './components/GlobalSettings.svelte';
+import GroupsEditor from './components/GroupsEditor.svelte';
 
 // -- State ---------------------------------------------------------
 
@@ -29,9 +34,11 @@ let settings = $state<GlobalSettingsType>({
     notificationsEnabled: true,
     gracePeriodSeconds: 60,
     theme: 'system',
+    weekStartDay: '1',
     notificationRules: [],
 });
 let usageData = $state<DailyUsage[]>([]);
+let groups = $state<SiteGroup[]>([]);
 let loading = $state(true);
 let loadError = $state('');
 let cleanupTheme: (() => void) | null = null;
@@ -93,6 +100,7 @@ async function loadData() {
         domains = data.domains;
         settings = data.settings;
         usageData = data.usage;
+        groups = data.groups;
 
         // Initialize theme from settings
         if (!cleanupTheme) {
@@ -196,6 +204,11 @@ async function handleDeleteDomain() {
     try {
         await removeDomainMsg(domain);
         domains = domains.filter((d) => d.domain !== domain);
+        // The background also removes the rule from its group.
+        groups = groups.map((group) => ({
+            ...group,
+            members: group.members.filter((member) => member !== domain),
+        }));
         if (selectedDomain === domain) {
             selectedDomain = null;
         }
@@ -204,6 +217,36 @@ async function handleDeleteDomain() {
     } catch (e) {
         console.error('[TimeWarden] Failed to delete domain:', e);
     }
+}
+
+// -- Handlers: Site Groups -----------------------------------------
+
+/** Whether a rule has usage in the week containing its current period. */
+function hasUsageThisWeek(rule: string): boolean {
+    const config = domains.find((d) => d.domain === rule);
+    if (!config) return false;
+
+    const now = new Date();
+    const periodDate = getCurrentPeriodDate(config, settings.resetTime, now);
+    const weekStart = getWeekStartDate(periodDate, settings.weekStartDay ?? '1');
+    return ruleWeeklyUsage(usageData, rule, weekStart, periodDate) > 0;
+}
+
+function groupHasUsage(group: SiteGroup): boolean {
+    return group.members.some((member) => hasUsageThisWeek(member));
+}
+
+async function handleSaveGroup(group: SiteGroup) {
+    await saveGroupMsg(group);
+    const exists = groups.some((candidate) => candidate.id === group.id);
+    groups = exists
+        ? groups.map((candidate) => (candidate.id === group.id ? group : candidate))
+        : [...groups, group];
+}
+
+async function handleRemoveGroup(id: string) {
+    await removeGroupMsg(id);
+    groups = groups.filter((group) => group.id !== id);
 }
 </script>
 
@@ -301,6 +344,15 @@ async function handleDeleteDomain() {
             </div>
           {/if}
         </section>
+
+        <!-- Site Groups -->
+        <GroupsEditor
+          {groups}
+          domains={domains.map((d) => d.domain)}
+          hasUsageForGroup={groupHasUsage}
+          onsave={handleSaveGroup}
+          onremove={handleRemoveGroup}
+        />
       </div>
     {/if}
   </div>

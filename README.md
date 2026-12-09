@@ -21,6 +21,8 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 ## Features
 
 - **Per-domain daily time limits** with second-level precision
+- **Optional weekly limits** for a single site, reset on a configurable weekday
+- **Site groups** -- several site rules can share a daily and/or weekly budget
 - **Site rules** -- limit a whole site, a `www` host only, every subdomain, or a URL path prefix (see below)
 - **Day-of-week overrides** -- set different limits for weekdays vs. weekends (or any individual day)
 - **Blocked hours** -- per-site scheduled blocks (for example weekdays 09:00-17:00) that apply regardless of remaining time
@@ -117,6 +119,43 @@ Ending early takes friction: press **End early** and wait through the
 The session survives event-page restarts, and **importing a backup does not
 cancel an active focus session**.
 
+### Weekly limits
+
+A site can carry an optional weekly limit in addition to its daily one. The
+weekly window resets at the start of the configured **week start day**
+(Monday by default, Sunday optional) at the site's own reset time. Weekly
+limits are enforced exactly like daily limits: the site is blocked when either
+budget runs out, and the effective remaining time is always the smallest of
+the daily, weekly and group budgets.
+
+### Site groups
+
+A site group gives several site rules one shared daily and/or weekly budget.
+Each rule still belongs to at most one group, and every group must set at
+least one of the two limits. Disabled sites and disabled groups are excluded
+from every calculation: they neither spend nor are blocked by a group budget.
+
+Members contribute their own usage from **their own current period**. If two
+members have different reset times, a member whose period has already rolled
+over contributes zero to the group's daily total until its next period starts.
+A rule that exhausts a shared budget blocks its group peers immediately -- the
+peers get no grace period of their own. The rule that reached the limit still
+gets the normal grace period.
+
+### Block priority and grace
+
+When several reasons apply at once, the blocked page shows the strongest one:
+
+1. `limit` -- the site's own daily limit (until the next daily reset)
+2. `weekly` -- its own or its group's weekly budget (until the next week start)
+3. `group` -- the group's daily budget (until the earliest member reset)
+4. `schedule` -- a blocked-hours window (until the window ends)
+5. `focus` -- an active focus session (until it ends)
+
+A grace period only shields the rule's own `limit`, `weekly` and `group`
+blocks. Scheduled blocks and focus mode are never delayed by grace, and the
+other members of an exhausted group are blocked immediately.
+
 ## Tech Stack
 
 | Layer | Technology |
@@ -197,6 +236,8 @@ timewarden/
     │   ├── types.ts           # All shared TypeScript interfaces
     │   ├── constants.ts       # Defaults, limits, alarm prefixes
     │   ├── utils.ts           # Time formatting, date helpers
+    │   ├── budget.ts          # Pure daily/weekly/group budget math
+    │   ├── groups.ts          # Site group validation and lookup helpers
     │   ├── schedule.ts        # Blocked-hours window resolution (DST-safe)
     │   ├── focus.ts          # Focus-mode duration and countdown helpers
     │   ├── domain-matcher.ts  # Site rule patterns and most-specific matching

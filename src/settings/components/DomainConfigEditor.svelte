@@ -4,12 +4,15 @@ import {
     DEFAULT_MAX_PAUSES_PER_PERIOD,
     DEFAULT_PAUSE_ALLOWANCE_SECONDS,
     DEFAULT_PAUSE_DELAY_SECONDS,
+    DEFAULT_WEEKLY_LIMIT_SECONDS,
     MAX_BLOCK_SCHEDULES,
     MAX_LIMIT_SECONDS,
     MAX_PAUSE_DELAY_SECONDS,
     MAX_PAUSES_PER_PERIOD,
+    MAX_WEEKLY_LIMIT_SECONDS,
     MIN_LIMIT_SECONDS,
     MIN_PAUSE_DELAY_SECONDS,
+    MIN_WEEKLY_LIMIT_SECONDS,
     PAUSE_DELAY_OPTIONS,
 } from '$lib/constants';
 import { isValidRulePattern, normalizeRuleInput, parseRulePattern } from '$lib/domain-matcher';
@@ -24,6 +27,7 @@ import type {
 import { formatLimitSeconds } from '$lib/utils';
 import BlockScheduleEditor from './BlockScheduleEditor.svelte';
 import DayOverrideGrid from './DayOverrideGrid.svelte';
+import DestructiveConfirmDialog from './DestructiveConfirmDialog.svelte';
 import NotificationRulesEditor from './NotificationRulesEditor.svelte';
 import TimePicker from './TimePicker.svelte';
 
@@ -52,6 +56,7 @@ let {
 const defaultNewConfig: DomainConfig = {
     domain: '',
     dailyLimitSeconds: DEFAULT_DAILY_LIMIT_SECONDS,
+    weeklyLimitSeconds: null,
     enabled: true,
     createdAt: new Date().toISOString(),
     pauseAllowanceSeconds: DEFAULT_PAUSE_ALLOWANCE_SECONDS,
@@ -99,6 +104,16 @@ let limitHours = $derived(Math.floor(config.dailyLimitSeconds / 3600));
 let limitMinutes = $derived(Math.floor((config.dailyLimitSeconds % 3600) / 60));
 let limitSeconds = $derived(config.dailyLimitSeconds % 60);
 
+let useWeeklyLimit = $derived(config.weeklyLimitSeconds !== null);
+let weeklyTotal = $derived(config.weeklyLimitSeconds ?? DEFAULT_WEEKLY_LIMIT_SECONDS);
+let weeklyLimitHours = $derived(Math.floor(weeklyTotal / 3600));
+let weeklyLimitMinutes = $derived(Math.floor((weeklyTotal % 3600) / 60));
+let weeklyLimitSeconds = $derived(weeklyTotal % 60);
+
+// Raising a weekly limit weakens enforcement, so it needs typed confirmation.
+let showWeeklyRaiseConfirm = $state(false);
+let pendingRaiseConfig: DomainConfig | null = $state(null);
+
 let useCustomReset = $derived(config.resetTime !== null);
 let effectiveResetTime = $derived(config.resetTime ?? globalResetTime);
 
@@ -136,6 +151,27 @@ function handleLimitChange(newHours: number, newMins: number, newSecs: number) {
         Math.min(MAX_LIMIT_SECONDS, newHours * 3600 + newMins * 60 + newSecs),
     );
     config.dailyLimitSeconds = total;
+}
+
+function handleWeeklyToggle(enabled: boolean) {
+    config.weeklyLimitSeconds = enabled
+        ? (config.weeklyLimitSeconds ?? DEFAULT_WEEKLY_LIMIT_SECONDS)
+        : null;
+}
+
+function handleWeeklyLimitChange(newHours: number, newMins: number, newSecs: number) {
+    const total = Math.max(
+        MIN_WEEKLY_LIMIT_SECONDS,
+        Math.min(MAX_WEEKLY_LIMIT_SECONDS, newHours * 3600 + newMins * 60 + newSecs),
+    );
+    config.weeklyLimitSeconds = total;
+}
+
+/** Whether saving `next` would raise this site's weekly limit. */
+function raisesWeeklyLimit(next: DomainConfig): boolean {
+    if (!originalConfig || next.weeklyLimitSeconds === null) return false;
+    const before = originalConfig.weeklyLimitSeconds;
+    return before === null || next.weeklyLimitSeconds > before;
 }
 
 function handleResetToggle(useCustom: boolean) {
@@ -229,6 +265,14 @@ async function handleSave() {
         error = 'Limit cannot exceed 24 hours.';
         return;
     }
+    if (
+        config.weeklyLimitSeconds !== null &&
+        (config.weeklyLimitSeconds < MIN_WEEKLY_LIMIT_SECONDS ||
+            config.weeklyLimitSeconds > MAX_WEEKLY_LIMIT_SECONDS)
+    ) {
+        error = 'Weekly limit must be between 1 minute and 7 days.';
+        return;
+    }
 
     if (
         config.pauseDelaySeconds !== 0 &&
@@ -262,6 +306,17 @@ async function handleSave() {
         }
     }
 
+    // Raising a weekly limit weakens enforcement and needs typed confirmation.
+    if (mode === 'edit' && raisesWeeklyLimit(config)) {
+        pendingRaiseConfig = $state.snapshot(config) as DomainConfig;
+        showWeeklyRaiseConfirm = true;
+        return;
+    }
+
+    await performSave();
+}
+
+async function performSave() {
     saveStatus = 'saving';
     saveErrorMessage = '';
     try {
@@ -281,6 +336,17 @@ async function handleSave() {
         saveErrorMessage = err instanceof Error ? err.message : '';
         saveStatus = 'error';
     }
+}
+
+async function confirmWeeklyRaise() {
+    showWeeklyRaiseConfirm = false;
+    pendingRaiseConfig = null;
+    await performSave();
+}
+
+function cancelWeeklyRaise() {
+    showWeeklyRaiseConfirm = false;
+    pendingRaiseConfig = null;
 }
 </script>
 
@@ -389,6 +455,91 @@ async function handleSave() {
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
           Changes to the limit and reset time apply from the next reset.
         </p>
+      {/if}
+    </div>
+
+    <!-- Optional Weekly Limit -->
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <div>
+          <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">Weekly Limit</span>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+            Optional cap for this site across the week, in addition to its daily limit.
+          </p>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input
+            type="checkbox"
+            checked={useWeeklyLimit}
+            onchange={(e) => handleWeeklyToggle((e.target as HTMLInputElement).checked)}
+            class="sr-only peer"
+            aria-label="Enable a weekly limit for this site"
+          />
+          <div class="w-9 h-5 bg-gray-200 dark:bg-gray-600 rounded-full peer peer-checked:bg-blue-600
+                      after:content-[''] after:absolute after:top-0.5 after:start-0.5
+                      after:bg-white after:rounded-full after:h-4 after:w-4
+                      after:transition-all peer-checked:after:translate-x-full
+                      peer-focus:ring-2 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800"></div>
+        </label>
+      </div>
+
+      {#if useWeeklyLimit}
+        <div class="flex items-center gap-2">
+          <label class="sr-only" for="weekly-limit-hours">Weekly hours</label>
+          <input
+            id="weekly-limit-hours"
+            type="number"
+            value={weeklyLimitHours}
+            min="0"
+            max="168"
+            onchange={(e) =>
+              handleWeeklyLimitChange(
+                parseInt((e.target as HTMLInputElement).value) || 0,
+                weeklyLimitMinutes,
+                weeklyLimitSeconds
+              )}
+            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
+                   focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+          />
+          <span class="text-sm text-gray-500 dark:text-gray-400">h</span>
+          <label class="sr-only" for="weekly-limit-minutes">Weekly minutes</label>
+          <input
+            id="weekly-limit-minutes"
+            type="number"
+            value={weeklyLimitMinutes}
+            min="0"
+            max="59"
+            onchange={(e) =>
+              handleWeeklyLimitChange(
+                weeklyLimitHours,
+                parseInt((e.target as HTMLInputElement).value) || 0,
+                weeklyLimitSeconds
+              )}
+            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
+                   focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+          />
+          <span class="text-sm text-gray-500 dark:text-gray-400">m</span>
+          <label class="sr-only" for="weekly-limit-seconds">Weekly seconds</label>
+          <input
+            id="weekly-limit-seconds"
+            type="number"
+            value={weeklyLimitSeconds}
+            min="0"
+            max="59"
+            onchange={(e) =>
+              handleWeeklyLimitChange(
+                weeklyLimitHours,
+                weeklyLimitMinutes,
+                parseInt((e.target as HTMLInputElement).value) || 0
+              )}
+            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
+                   focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+          />
+          <span class="text-sm text-gray-500 dark:text-gray-400">s</span>
+          <span class="text-xs text-gray-500 ml-2">
+            ({formatLimitSeconds(weeklyTotal)})
+          </span>
+        </div>
       {/if}
     </div>
 
@@ -630,3 +781,13 @@ async function handleSave() {
     </button>
   </div>
 </div>
+
+<DestructiveConfirmDialog
+  open={showWeeklyRaiseConfirm}
+  title="Raise Weekly Limit"
+  message={`Raising the weekly limit for "${pendingRaiseConfig?.domain ?? config.domain}" weakens its enforcement. Type the site to confirm.`}
+  confirmText={pendingRaiseConfig?.domain ?? config.domain}
+  confirmLabel="Raise limit"
+  onconfirm={confirmWeeklyRaise}
+  oncancel={cancelWeeklyRaise}
+/>

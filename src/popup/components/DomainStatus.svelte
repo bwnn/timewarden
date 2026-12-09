@@ -33,14 +33,33 @@ let trackingColorClass = $derived(
             : 'text-gray-500 dark:text-gray-400',
 );
 
-/** The large displayed time: grace remaining, pause remaining, or daily remaining */
+/** The large displayed time: grace remaining, pause remaining, or effective remaining */
 let displayTime = $derived(
     status.isInGracePeriod
         ? status.graceRemainingSeconds
         : status.isPaused
           ? status.pauseRemainingSeconds
-          : status.timeRemainingSeconds,
+          : status.effectiveRemainingSeconds,
 );
+
+/** Short label for the budget that is currently binding. */
+let budgetLabel = $derived.by(() => {
+    const remaining = formatTimeRemaining(status.effectiveRemainingSeconds);
+    switch (status.bindingBudget) {
+        case 'weekly':
+            return `Weekly: ${remaining} left`;
+        case 'group':
+            return status.groupName
+                ? `Group '${status.groupName}': ${remaining} left`
+                : `Group: ${remaining} left`;
+        case 'groupWeekly':
+            return status.groupName
+                ? `Group '${status.groupName}' weekly: ${remaining} left`
+                : `Group weekly: ${remaining} left`;
+        default:
+            return `${remaining} remaining`;
+    }
+});
 
 /** Label below the large timer */
 let displayLabel = $derived(
@@ -48,8 +67,14 @@ let displayLabel = $derived(
         ? 'Grace period — page will be blocked'
         : status.isPaused
           ? 'Pause time remaining'
-          : `${formatTimeRemaining(status.timeRemainingSeconds)} remaining`,
+          : budgetLabel,
 );
+
+/** Progress of the budget that is currently binding. */
+let effectiveSpentSeconds = $derived(
+    Math.max(0, status.effectiveLimitSeconds - status.effectiveRemainingSeconds),
+);
+let effectiveLimitSeconds = $derived(Math.max(1, status.effectiveLimitSeconds));
 
 /** Accent border/ring class for the timer section */
 let timerAccentClass = $derived(
@@ -97,7 +122,7 @@ let timerTextClass = $derived(
   {#if status.isInGracePeriod}
     <!-- Grace period: no progress bar (or could show grace countdown bar) -->
   {:else}
-    <ProgressBar timeSpentSeconds={status.timeSpentSeconds} limitSeconds={status.limitSeconds} />
+    <ProgressBar timeSpentSeconds={effectiveSpentSeconds} limitSeconds={effectiveLimitSeconds} />
   {/if}
 
   <!-- Stats row + pause button -->

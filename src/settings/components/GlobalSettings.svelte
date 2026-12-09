@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { GlobalSettings, NotificationRule } from '$lib/types';
+import type { DayOfWeek, GlobalSettings, NotificationRule } from '$lib/types';
 import NotificationRulesEditor from './NotificationRulesEditor.svelte';
 import TimePicker from './TimePicker.svelte';
 
@@ -14,6 +14,7 @@ let { settings, onsave }: Props = $props();
 let resetTime = $state('00:00');
 let notificationsEnabled = $state(true);
 let theme = $state<GlobalSettings['theme']>('system');
+let weekStartDay = $state<DayOfWeek>('1');
 let notificationRules = $state<NotificationRule[]>([]);
 let saving = $state(false);
 let saved = $state(false);
@@ -24,6 +25,7 @@ $effect(() => {
     resetTime = settings.resetTime;
     notificationsEnabled = settings.notificationsEnabled;
     theme = settings.theme;
+    weekStartDay = settings.weekStartDay ?? '1';
     notificationRules = settings.notificationRules ? [...settings.notificationRules] : [];
 });
 
@@ -31,6 +33,7 @@ let isDirty = $derived(
     resetTime !== settings.resetTime ||
         notificationsEnabled !== settings.notificationsEnabled ||
         theme !== settings.theme ||
+        weekStartDay !== (settings.weekStartDay ?? '1') ||
         JSON.stringify(notificationRules) !== JSON.stringify(settings.notificationRules ?? []),
 );
 
@@ -45,6 +48,7 @@ async function save() {
             resetTime,
             notificationsEnabled,
             theme,
+            weekStartDay,
             notificationRules: $state.snapshot(notificationRules) as NotificationRule[],
         });
         // Only report success once the save has actually been persisted.
@@ -63,6 +67,7 @@ function revert() {
     resetTime = settings.resetTime;
     notificationsEnabled = settings.notificationsEnabled;
     theme = settings.theme;
+    weekStartDay = settings.weekStartDay ?? '1';
     notificationRules = settings.notificationRules ? [...settings.notificationRules] : [];
     saveError = '';
 }
@@ -93,6 +98,25 @@ function handleRulesChange(rules: NotificationRule[]) {
           onchange={(v) => (resetTime = v)}
         />
       </div>
+    </div>
+
+    <!-- Week start -->
+    <div class="flex items-center justify-between">
+      <div>
+        <label for="week-start-day" class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          Week starts on
+        </label>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">When weekly limits and group weekly budgets reset</p>
+      </div>
+      <select
+        id="week-start-day"
+        bind:value={weekStartDay}
+        class="rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-1.5 text-sm shadow-sm
+               focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+      >
+        <option value="1">Monday</option>
+        <option value="0">Sunday</option>
+      </select>
     </div>
 
     <!-- Notifications -->

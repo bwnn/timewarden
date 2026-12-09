@@ -74,12 +74,14 @@ async function handlePause(): Promise<PauseToggleResponse | null> {
     }
 }
 
-/** Format a block's ISO end time as a local clock time. */
+/** Format a block's ISO end time as a local clock time, adding the date when it is not today. */
 function formatBlockedUntil(value: string | null): string | null {
     if (!value) return null;
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return null;
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (date.toDateString() === new Date().toDateString()) return time;
+    return `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
 function openSettings(): void {
@@ -221,6 +223,30 @@ onDestroy(() => {
                   : 'Blocked (focus)'}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">Focus mode is on</div>
+            </div>
+          {:else if currentStatus.blockReason === 'weekly'}
+            <div class="text-center py-2">
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100">{currentStatus.domain}</div>
+              <div class="text-lg font-bold text-red-600 dark:text-red-400 mt-1" role="alert">
+                {formatBlockedUntil(currentStatus.blockedUntil)
+                  ? `Blocked until ${formatBlockedUntil(currentStatus.blockedUntil)} (weekly limit)`
+                  : 'Blocked (weekly limit)'}
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">Weekly limit reached</div>
+            </div>
+          {:else if currentStatus.blockReason === 'group'}
+            <div class="text-center py-2">
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100">{currentStatus.domain}</div>
+              <div class="text-lg font-bold text-red-600 dark:text-red-400 mt-1" role="alert">
+                {formatBlockedUntil(currentStatus.blockedUntil)
+                  ? `Blocked until ${formatBlockedUntil(currentStatus.blockedUntil)} (group limit)`
+                  : 'Blocked (group limit)'}
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                {currentStatus.groupName
+                  ? `Group "${currentStatus.groupName}" limit reached`
+                  : 'Group limit reached'}
+              </div>
             </div>
           {:else}
             <div class="text-center py-2">
