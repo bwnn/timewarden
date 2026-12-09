@@ -172,6 +172,20 @@ function computeBudgetForRule(
 }
 
 /**
+ * Whether a shared group budget (daily or weekly) is exhausted right now.
+ *
+ * The group totals are the same for every member, so one member's budget
+ * result is enough. Both limits are checked with the stored usage plus the
+ * in-flight time of every tracked member.
+ */
+function isGroupBudgetExhausted(budget: BudgetResult): boolean {
+    return (
+        (budget.groupRemainingSeconds !== null && budget.groupRemainingSeconds <= 0) ||
+        (budget.groupWeeklyRemainingSeconds !== null && budget.groupWeeklyRemainingSeconds <= 0)
+    );
+}
+
+/**
  * Resolve whether a single rule is blocked right now.
  *
  * Combines the daily limit block (`usage.blocked`), the weekly and shared
@@ -287,11 +301,6 @@ function getEarliestGroupReset(
     return earliest?.toISOString() ?? null;
 }
 
-/** Whether a block reason is the rule's own and can be shielded by its grace. */
-function isOwnGraceShielded(rule: string, reason: BlockReason): boolean {
-    return isBudgetBlockReason(reason) && isDomainInGracePeriod(rule);
-}
-
 /**
  * Resolve a rule's block state past its own grace period.
  *
@@ -311,12 +320,15 @@ async function getBlockStatePastGrace(
 }
 
 /**
- * Redirect open tabs of every enabled member of the rule's enabled group that
- * now has a block state.
+ * Redirect open tabs of every other enabled member of the rule's enabled group
+ * once the group's shared daily or weekly budget runs out.
  *
- * Called after a limit flow or a block so a rule exhausting a shared budget
- * spills over onto its group members immediately. Members in their own grace
- * period are skipped; every other member is blocked with no grace of its own.
+ * Called after a limit flow or a block so an exhausted shared budget spills
+ * over onto the rest of the group immediately. A rule that only used up its
+ * own daily or weekly limit leaves its peers alone — nothing is shared there.
+ * Members in their own grace period keep it for their own budgets; only a
+ * schedule or focus block still applies to them. A member blocked by the
+ * shared budget is marked so its tracking stop does not start a fresh grace.
  * Must run inside the serialized tracking queue (its callers do).
  */
 export async function redirectExhaustedGroupMembers(
@@ -327,17 +339,40 @@ export async function redirectExhaustedGroupMembers(
     const group = findEnabledGroupForRule(storage.groups, rule);
     if (!group) return;
 
+    const source = storage.domains.find((domain) => domain.domain === rule);
+    if (!source) return;
+
+    // Only a *shared* budget running out spills over. A rule that reached its
+    // own daily or weekly limit also has an exhausted effective budget, but
+    // that leaves the rest of the group untouched.
+    if (!isGroupBudgetExhausted(computeBudgetForRule(storage, source, now).budget)) return;
+
     for (const member of group.members) {
+        if (member === rule) continue;
+
         const config = storage.domains.find((domain) => domain.domain === member);
         if (!config?.enabled) continue;
 
-        const state = await getRuleBlockState(member, now);
+        // Every enabled member is blocked by the exhausted shared budget. Grace
+        // shields the member's own budgets only, so a member in grace is
+        // re-resolved without them: a schedule or focus block still applies.
+        const state = await getBlockStatePastGrace(
+            member,
+            await getRuleBlockState(member, now),
+            now,
+        );
         if (!state) continue;
-        if (isOwnGraceShielded(member, state.reason)) continue;
+
+        // Only a member blocked by the shared budget skips its own grace. One
+        // whose own daily or weekly budget is the tighter one is blocked for
+        // its own reason and keeps its grace flow.
+        const memberBudget = computeBudgetForRule(storage, config, now).budget;
+        const blockedBySharedBudget =
+            memberBudget.binding === 'group' || memberBudget.binding === 'groupWeekly';
 
         // A currently tracked peer must not get a fresh grace when its own
         // tracking stops because of this redirect.
-        if (activeTracking.get(member)?.startedAt != null) {
+        if (blockedBySharedBudget && activeTracking.get(member)?.startedAt != null) {
             immediateGroupBlocks.add(member);
         }
 

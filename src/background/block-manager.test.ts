@@ -98,6 +98,7 @@ const {
     blockDomain,
     cancelGracePeriod,
     checkNavigationBlock,
+    consumeImmediateGroupBlock,
     enforceExistingBlocks,
     getBlockedPageUrl,
     getRuleBlockState,
@@ -109,7 +110,7 @@ const {
 } = await import('./block-manager');
 const { getRuntimeState } = await import('./storage-manager');
 const { setActiveFocus } = await import('./focus-state');
-const { refreshTrackedDomains, tabDomainMap } = await import('./tab-tracker');
+const { activeTracking, refreshTrackedDomains, tabDomainMap } = await import('./tab-tracker');
 
 const DOMAIN = 'example.com';
 
@@ -204,12 +205,15 @@ beforeEach(() => {
     redirectedTabs = [];
     openTabs = [];
     tabDomainMap.clear();
+    activeTracking.clear();
     vi.useFakeTimers();
 });
 
 afterEach(async () => {
     setActiveFocus(null);
+    activeTracking.clear();
     await cancelGracePeriod(DOMAIN);
+    await cancelGracePeriod('other.com');
     vi.useRealTimers();
 });
 
@@ -803,5 +807,71 @@ describe('group spillover', () => {
         await redirectExhaustedGroupMembers(DOMAIN);
 
         expect(redirectedTabs).toEqual([]);
+    });
+
+    it('does nothing when a rule only hit its own daily limit', async () => {
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        // Plenty of shared budget left: only the source rule's own limit ran out.
+        storageData.groups = [makeGroup({ dailyLimitSeconds: 10_000 })];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 1800 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 100 }),
+                ],
+            },
+        ];
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set('other.com', {
+            startedAt: Date.now(),
+            reason: 'focused',
+            tabs: new Map(),
+        });
+
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toEqual([]);
+        expect(consumeImmediateGroupBlock('other.com')).toBe(false);
+    });
+
+    it('redirects and marks a tracked peer when the shared daily budget ran out', async () => {
+        seedExhaustedGroup();
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set('other.com', {
+            startedAt: Date.now(),
+            reason: 'audible',
+            tabs: new Map(),
+        });
+
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toEqual([
+            {
+                tabId: 9,
+                url: `moz-extension://test/blocked.html?domain=other.com&from=${encodeURIComponent('https://other.com/page')}`,
+            },
+        ]);
+        expect(consumeImmediateGroupBlock('other.com')).toBe(true);
+    });
+
+    it('spills over when only the shared weekly budget ran out', async () => {
+        seedExhaustedGroup();
+        storageData.groups = [makeGroup({ dailyLimitSeconds: null, weeklyLimitSeconds: 100 })];
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set('other.com', {
+            startedAt: Date.now(),
+            reason: 'audible',
+            tabs: new Map(),
+        });
+
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toHaveLength(1);
+        expect(consumeImmediateGroupBlock('other.com')).toBe(true);
     });
 });
