@@ -97,17 +97,19 @@ let openTabs: Array<{ id: number; url: string }> = [];
 const {
     blockDomain,
     cancelGracePeriod,
+    checkNavigationBlock,
     enforceExistingBlocks,
     getBlockedPageUrl,
     getRuleBlockState,
     handleGraceEndAlarm,
+    isDomainInGracePeriod,
     redirectExhaustedGroupMembers,
     restoreGraceState,
     startGracePeriod,
 } = await import('./block-manager');
 const { getRuntimeState } = await import('./storage-manager');
 const { setActiveFocus } = await import('./focus-state');
-const { tabDomainMap } = await import('./tab-tracker');
+const { refreshTrackedDomains, tabDomainMap } = await import('./tab-tracker');
 
 const DOMAIN = 'example.com';
 
@@ -601,6 +603,95 @@ describe('getRuleBlockState', () => {
             reason: 'weekly',
             until: new Date(2026, 0, 19, 0, 0).toISOString(),
         });
+    });
+});
+
+describe('grace shielding', () => {
+    const WATCH_URL = 'https://example.com/watch';
+
+    /** The blocked page URL a navigation to WATCH_URL should be sent to. */
+    function blockedPage(rule: string, url: string): string {
+        return `moz-extension://test/blocked.html?domain=${rule}&from=${encodeURIComponent(url)}`;
+    }
+
+    /** A Friday 09:00-17:00 window; the seeded "now" is Friday 10:00. */
+    const FRIDAY_WINDOW: DomainConfig['blockSchedules'] = [
+        { id: 'w1', days: ['5'], start: '09:00', end: '17:00' },
+    ];
+
+    function seedExhaustedGroup(window: DomainConfig['blockSchedules']): void {
+        storageData.domains = [
+            makeConfig({ blockSchedules: window }),
+            makeConfig({ domain: 'other.com' }),
+        ];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+    }
+
+    it('still shields a plain budget block with no window or focus', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        await startGracePeriod(DOMAIN);
+
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBeNull();
+    });
+
+    it('blocks a rule in grace inside an active window when its weekly budget ran out', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300, blockSchedules: FRIDAY_WINDOW });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        await startGracePeriod(DOMAIN);
+
+        expect(isDomainInGracePeriod(DOMAIN)).toBe(true);
+        // The shielded budget reason is gone, the window is not.
+        expect(await getRuleBlockState(DOMAIN, undefined, { skipBudgetReasons: true })).toEqual({
+            reason: 'schedule',
+            until: new Date(2026, 0, 16, 17, 0).toISOString(),
+        });
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBe(blockedPage(DOMAIN, WATCH_URL));
+    });
+
+    it('blocks a rule in grace inside an active window when its group budget ran out', async () => {
+        seedExhaustedGroup(FRIDAY_WINDOW);
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        await startGracePeriod(DOMAIN);
+
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBe(blockedPage(DOMAIN, WATCH_URL));
+    });
+
+    it('blocks a rule in grace during focus when its weekly budget ran out', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        setActiveFocus({
+            startedAt: Date.now(),
+            endsAt: new Date(2026, 0, 16, 10, 25).getTime(),
+        });
+        await startGracePeriod(DOMAIN);
+
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBe(blockedPage(DOMAIN, WATCH_URL));
+    });
+
+    it('redirects a shielded rule inside a window on startup', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300, blockSchedules: FRIDAY_WINDOW });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        openTabs = [{ id: 7, url: WATCH_URL }];
+        await startGracePeriod(DOMAIN);
+
+        await enforceExistingBlocks();
+
+        expect(redirectedTabs).toEqual([{ tabId: 7, url: blockedPage(DOMAIN, WATCH_URL) }]);
     });
 });
 

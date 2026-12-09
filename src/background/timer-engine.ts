@@ -40,6 +40,7 @@ import {
     consumeImmediateGroupBlock,
     getGraceRemainingSeconds,
     getRuleBlockState,
+    isBudgetBlockReason,
     isDomainInGracePeriod,
     redirectExhaustedGroupMembers,
     startGracePeriod,
@@ -708,15 +709,17 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
     // Resolve why the site is blocked right now. Priority is
     // limit > weekly > group > schedule > focus so the blocked page keeps its
     // strongest view when several apply. A rule's own grace shields only its
-    // own limit/weekly/group reason.
+    // own limit/weekly/group reason, so a shielded rule is re-resolved without
+    // the budget reasons: a scheduled or focus block still applies.
     const state = await getRuleBlockState(domain, now);
     const shielded =
-        state !== null &&
-        (state.reason === 'limit' || state.reason === 'weekly' || state.reason === 'group') &&
-        isDomainInGracePeriod(domain);
-    const isBlocked = state !== null && !shielded;
-    const blockReason: BlockReason | null = isBlocked ? state.reason : null;
-    const blockedUntil: string | null = isBlocked ? state.until : null;
+        state !== null && isBudgetBlockReason(state.reason) && isDomainInGracePeriod(domain);
+    const effectiveState = shielded
+        ? await getRuleBlockState(domain, now, { skipBudgetReasons: true })
+        : state;
+    const isBlocked = effectiveState !== null;
+    const blockReason: BlockReason | null = isBlocked ? effectiveState.reason : null;
+    const blockedUntil: string | null = isBlocked ? effectiveState.until : null;
 
     // Compute pause state
     const pauseInfo = getPauseState(
