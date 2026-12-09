@@ -17,7 +17,9 @@
 import { notifyRuleAlarmName, parseNotifyRuleAlarmName } from '$lib/alarm-names';
 import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
 import { canStartPause } from '$lib/pause';
+import { isInBlockWindow } from '$lib/schedule';
 import type {
+    BlockReason,
     NotificationRule,
     PauseToggleResponse,
     PersistedPauseState,
@@ -28,6 +30,7 @@ import {
     getCurrentPeriodDate,
     getDayOfWeekForDate,
     getEffectiveLimit,
+    getNextResetDate,
 } from '$lib/utils';
 import { getGraceRemainingSeconds, isDomainInGracePeriod, startGracePeriod } from './block-manager';
 import { notifyCustomRule } from './notification-manager';
@@ -116,7 +119,7 @@ function enqueue(fn: () => Promise<void>): void {
  */
 async function reevaluateAllDomainsImpl(): Promise<void> {
     for (const [domain, tracking] of activeTracking) {
-        const shouldTrack = shouldTrackDomain(domain);
+        const shouldTrack = await shouldTrackDomain(domain);
 
         if (shouldTrack && !tracking.startedAt) {
             // START tracking
@@ -145,7 +148,7 @@ async function reevaluateAllDomainsImpl(): Promise<void> {
  *
  * @returns The tracking reason, or false if tracking should not be active
  */
-function shouldTrackDomain(domain: string): 'focused' | 'audible' | false {
+async function shouldTrackDomain(domain: string): Promise<'focused' | 'audible' | false> {
     if (isSystemIdle) return false;
 
     // Paused domains should not be tracked
@@ -153,6 +156,11 @@ function shouldTrackDomain(domain: string): 'focused' | 'audible' | false {
 
     const tracking = activeTracking.get(domain);
     if (!tracking || tracking.tabs.size === 0) return false;
+
+    // Blocked hours never count toward the daily limit.
+    const config = await getDomainConfig(domain);
+    if (!config?.enabled) return false;
+    if (isInBlockWindow(config.blockSchedules ?? [], new Date()).active) return false;
 
     // Check: is the active tab in the focused window one of this domain's tabs?
     if (focusedWindowId !== browser.windows.WINDOW_ID_NONE) {
@@ -201,6 +209,10 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
     const config = await getDomainConfig(domain);
     if (!config?.enabled) return;
 
+    // Never track inside blocked hours, even if a reevaluation raced the
+    // schedule alarm.
+    if (isInBlockWindow(config.blockSchedules ?? [], new Date()).active) return;
+
     const settings = await getGlobalSettings();
     const { usage } = await getOrCreateDomainUsage(config, settings);
 
@@ -247,7 +259,7 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
 /**
  * Stop tracking a domain: compute elapsed, accumulate time, end session, persist.
  */
-async function stopTracking(domain: string): Promise<void> {
+export async function stopTracking(domain: string): Promise<void> {
     const tracking = activeTracking.get(domain);
     if (!tracking?.startedAt) return;
 
@@ -538,6 +550,22 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         usage?.limitSeconds ?? getEffectiveLimit(config, getDayOfWeekForDate(date));
     const timeRemainingSeconds = Math.max(0, limitSeconds - timeSpentSeconds);
 
+    // Resolve why the site is blocked right now. A limit block wins when both
+    // apply so the blocked page keeps its "Time's Up" view.
+    const now = new Date();
+    const windowState = isInBlockWindow(config.blockSchedules ?? [], now);
+    const isLimitBlocked = usage?.blocked ?? false;
+
+    let blockReason: BlockReason | null = null;
+    let blockedUntil: string | null = null;
+    if (isLimitBlocked) {
+        blockReason = 'limit';
+        blockedUntil = getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null;
+    } else if (windowState.active) {
+        blockReason = 'schedule';
+        blockedUntil = windowState.endsAt.toISOString();
+    }
+
     // Compute pause state
     const pauseInfo = getPauseState(
         domain,
@@ -554,7 +582,9 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         sessionCount: usage?.sessions.length ?? 0,
         isPaused: pauseInfo.isPaused,
         pauseRemainingSeconds: pauseInfo.pauseRemainingSeconds,
-        isBlocked: usage?.blocked ?? false,
+        isBlocked: isLimitBlocked || windowState.active,
+        blockReason,
+        blockedUntil,
         isTracking,
         trackingReason: tracking?.reason ?? null,
         isInGracePeriod: isDomainInGracePeriod(domain),
@@ -594,6 +624,8 @@ function defaultStatusResponse(domain: string): StatusResponse {
         isPaused: false,
         pauseRemainingSeconds: 0,
         isBlocked: false,
+        blockReason: null,
+        blockedUntil: null,
         isTracking: false,
         trackingReason: null,
         isInGracePeriod: false,

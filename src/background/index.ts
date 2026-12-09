@@ -14,10 +14,17 @@
  * handlers, and dispatches alarms.
  */
 
-import { domainForAlarm } from '$lib/alarm-names';
+import { domainForAlarm, isScheduleAlarm } from '$lib/alarm-names';
 import { type BackupFile, buildBackup, mergeImportedUsage, parseBackup } from '$lib/backup';
 import { ALARM_PREFIX } from '$lib/constants';
-import type { BlockedStatusResponse, DomainConfig, GlobalSettings, Message } from '$lib/types';
+import { isInBlockWindow } from '$lib/schedule';
+import type {
+    BlockedStatusResponse,
+    BlockReason,
+    DomainConfig,
+    GlobalSettings,
+    Message,
+} from '$lib/types';
 
 /** Alarm name for periodic badge text refresh */
 const BADGE_REFRESH_ALARM = 'badge-refresh';
@@ -31,7 +38,7 @@ const BADGE_REFRESH_ALARM = 'badge-refresh';
  */
 const VISITS_RECOVERED_KEY = 'visitsRecoveredThisSession';
 
-import { getCurrentPeriodDate } from '$lib/utils';
+import { getCurrentPeriodDate, getNextResetDate } from '$lib/utils';
 import {
     clearAllGracePeriods,
     enforceExistingBlocks,
@@ -47,6 +54,11 @@ import {
     scheduleAllResets,
     scheduleNextReset,
 } from './reset-manager';
+import {
+    handleScheduleAlarm,
+    rescheduleAllScheduleAlarms,
+    rescheduleScheduleAlarm,
+} from './schedule-manager';
 import {
     clearPersistedRuntimeState,
     getDomainConfig,
@@ -169,16 +181,19 @@ async function runInitialization(): Promise<void> {
     // 8. Schedule reset alarms for all domains
     await scheduleAllResets();
 
-    // 9. Enforce existing blocks (redirect open tabs of blocked domains)
+    // 9. Schedule blocked-hours boundary alarms for all domains
+    await rescheduleAllScheduleAlarms();
+
+    // 10. Enforce existing blocks (redirect open tabs of blocked or scheduled domains)
     await enforceExistingBlocks();
 
-    // 10. Schedule periodic badge refresh / tracking flush (every 30 seconds)
+    // 11. Schedule periodic badge refresh / tracking flush (every 30 seconds)
     browser.alarms.create(BADGE_REFRESH_ALARM, { periodInMinutes: 0.5 });
 
-    // 11. Reevaluate all domains to start tracking if applicable
+    // 12. Reevaluate all domains to start tracking if applicable
     scheduleReevaluation();
 
-    // 12. Initial badge update
+    // 13. Initial badge update
     updateBadge().catch((err) => console.error('[TimeWarden] Initial badge update error:', err));
 
     console.log('[TimeWarden] Background initialized');
@@ -256,6 +271,7 @@ async function applyImportedBackup(
     await refreshTrackedDomains();
     await recoverTabState(false);
     await scheduleAllResets();
+    await rescheduleAllScheduleAlarms();
     await enforceExistingBlocks();
     scheduleReevaluation();
     await updateBadge().catch((err) => {
@@ -355,6 +371,9 @@ browser.runtime.onMessage.addListener(
                     // the domain would not be tracked until the user navigates away and back)
                     await recoverTabState();
                     await scheduleNextReset(message.config.domain);
+                    // Blocked hours may have changed — rebuild the boundary alarm
+                    // (this also clears it when the site is disabled or has none).
+                    await rescheduleScheduleAlarm(message.config.domain);
                     scheduleReevaluation();
                     return { success: true };
                 });
@@ -362,10 +381,11 @@ browser.runtime.onMessage.addListener(
             case 'REMOVE_DOMAIN':
                 return safeHandler(async () => {
                     await removeDomainConfig(message.domain);
-                    // Domain removed — refresh cache, re-scan tabs, clear its reset alarm
+                    // Domain removed — refresh cache, re-scan tabs, clear its alarms
                     await refreshTrackedDomains();
                     await recoverTabState();
                     await browser.alarms.clear(`${ALARM_PREFIX.RESET}${message.domain}`);
+                    await rescheduleScheduleAlarm(message.domain);
                     scheduleReevaluation();
                     return { success: true };
                 });
@@ -462,12 +482,27 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
             longestSessionSeconds: 0,
             resetTime: '00:00',
             blockedAt: null,
+            blockReason: null,
+            blockedUntil: null,
         };
     }
 
     const settings = await getGlobalSettings();
-    const date = getCurrentPeriodDate(config, settings.resetTime);
+    const now = new Date();
+    const date = getCurrentPeriodDate(config, settings.resetTime, now);
     const usage = await getDomainUsage(domain, date);
+
+    // Resolve the current block reason the same way StatusResponse does.
+    const windowState = isInBlockWindow(config.blockSchedules ?? [], now);
+    let blockReason: BlockReason | null = null;
+    let blockedUntil: string | null = null;
+    if (usage?.blocked) {
+        blockReason = 'limit';
+        blockedUntil = getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null;
+    } else if (windowState.active) {
+        blockReason = 'schedule';
+        blockedUntil = windowState.endsAt.toISOString();
+    }
 
     if (!usage) {
         return {
@@ -479,6 +514,8 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
             longestSessionSeconds: 0,
             resetTime: settings.resetTime,
             blockedAt: null,
+            blockReason,
+            blockedUntil,
         };
     }
 
@@ -499,6 +536,8 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
         longestSessionSeconds: Math.floor(longestSessionSeconds),
         resetTime: usage.resetTime,
         blockedAt: usage.blockedAt,
+        blockReason,
+        blockedUntil,
     };
 }
 
@@ -522,8 +561,14 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
             .catch((err) => console.error('[TimeWarden] Badge/flush alarm error:', err));
     } else if (name.startsWith(ALARM_PREFIX.RESET)) {
         const domain = name.slice(ALARM_PREFIX.RESET.length);
-        handleResetAlarm(domain, () => scheduleReevaluation()).catch((err) =>
-            console.error('[TimeWarden] Reset alarm error:', err),
+        handleResetAlarm(domain, () => scheduleReevaluation())
+            // Blocked-hours alarms are independent of the reset, but a period
+            // change is a safe point to re-align them.
+            .then(() => rescheduleScheduleAlarm(domain))
+            .catch((err) => console.error('[TimeWarden] Reset alarm error:', err));
+    } else if (isScheduleAlarm(name)) {
+        handleScheduleAlarm(name).catch((err) =>
+            console.error('[TimeWarden] Schedule alarm error:', err),
         );
     } else if (isPauseEndAlarm(name)) {
         handlePauseEndAlarm(name).catch((err) =>
