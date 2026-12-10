@@ -5,6 +5,7 @@
  * Uses browser.runtime.sendMessage / onMessage.
  */
 
+import type { BackupFile } from './backup';
 import type {
     BlockedStatusResponse,
     DailyUsage,
@@ -23,12 +24,21 @@ export type MessageResponse =
     | StatusResponse[]
     | GlobalSettings
     | DashboardData
+    | BackupFile
+    | ImportDataResult
     | { success: boolean; error?: string };
 
 export interface DashboardData {
     usage: DailyUsage[];
     domains: DomainConfig[];
     settings: GlobalSettings;
+}
+
+/** Result of a completed import. */
+export interface ImportDataResult {
+    success: true;
+    domainCount: number;
+    usageDays: number;
 }
 
 // ============================================================
@@ -96,4 +106,15 @@ export async function saveGlobalSettings(settings: GlobalSettings): Promise<{ su
 
 export async function getBlockedStatus(domain: string): Promise<BlockedStatusResponse> {
     return sendMessage<BlockedStatusResponse>({ type: 'GET_BLOCKED_STATUS', domain });
+}
+
+export async function exportData(): Promise<BackupFile> {
+    return sendMessage<BackupFile>({ type: 'EXPORT_DATA' });
+}
+
+export async function importData(
+    backupJson: string,
+    includeUsage: boolean,
+): Promise<ImportDataResult> {
+    return sendMessage<ImportDataResult>({ type: 'IMPORT_DATA', backupJson, includeUsage });
 }

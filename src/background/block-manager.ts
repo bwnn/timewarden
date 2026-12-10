@@ -175,6 +175,22 @@ export async function cancelGracePeriod(domain: string): Promise<void> {
 }
 
 /**
+ * Clear every grace period: in-memory entries and all pending grace-end
+ * alarms. The persisted `runtimeState.grace` copy is cleared separately by
+ * the caller together with the pause state (one storage write).
+ */
+export async function clearAllGracePeriods(): Promise<void> {
+    activeGrace.clear();
+
+    const alarms = await browser.alarms.getAll();
+    await Promise.all(
+        alarms
+            .filter((alarm) => alarm.name.startsWith(GRACE_ALARM_PREFIX))
+            .map((alarm) => browser.alarms.clear(alarm.name)),
+    );
+}
+
+/**
  * Get the period date of a domain's active grace period, if any.
  */
 export function getGracePeriodDate(domain: string): string | undefined {

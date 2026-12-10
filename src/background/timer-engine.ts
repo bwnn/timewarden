@@ -732,6 +732,22 @@ async function flushActiveTrackingImpl(): Promise<void> {
     lastFlushAt = now;
 }
 
+/**
+ * Stop every active tracking session without touching storage.
+ *
+ * Callers must flush first (`flushActiveTracking`) so the elapsed time is
+ * already persisted. Used before replacing storage wholesale on import: no
+ * tracking write may land after the new data is written.
+ */
+export async function stopAllTracking(): Promise<void> {
+    for (const [domain, tracking] of activeTracking) {
+        if (!tracking.startedAt) continue;
+        tracking.startedAt = null;
+        tracking.reason = null;
+        await clearTrackingAlarms(domain);
+    }
+}
+
 // ============================================================
 // Pause Functionality
 // ============================================================
@@ -926,6 +942,22 @@ export async function handlePauseEndAlarm(alarmName: string): Promise<void> {
     scheduleReevaluation();
 
     console.log(`[TimeWarden] Pause allowance exhausted for ${domain}`);
+}
+
+/**
+ * Clear every pause: in-memory entries and all pending pause-end alarms.
+ * The persisted `runtimeState.pauses` copy is cleared separately by the
+ * caller together with the grace state (one storage write).
+ */
+export async function clearAllPauses(): Promise<void> {
+    pausedDomains.clear();
+
+    const alarms = await browser.alarms.getAll();
+    await Promise.all(
+        alarms
+            .filter((alarm) => alarm.name.startsWith(PAUSE_ALARM_PREFIX))
+            .map((alarm) => browser.alarms.clear(alarm.name)),
+    );
 }
 
 /**

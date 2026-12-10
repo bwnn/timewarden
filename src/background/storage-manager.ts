@@ -10,6 +10,7 @@
  */
 
 import { DEFAULT_STORAGE, MAX_USAGE_DAYS } from '$lib/constants';
+import { CURRENT_SCHEMA_VERSION, migrateData } from '$lib/migrations';
 import type {
     DailyUsage,
     DomainConfig,
@@ -117,6 +118,85 @@ function withStorageMutex<T>(fn: () => Promise<T>): Promise<T> {
         () => undefined,
     );
     return result;
+}
+
+// ============================================================
+// Schema Versioning
+// ============================================================
+
+/** Top-level storage.local key holding the schema version. */
+export const SCHEMA_VERSION_KEY = 'schemaVersion';
+
+/** Keys that make up the persisted data covered by the schema version. */
+const MIGRATION_KEYS = ['domains', 'usage', 'settings', 'runtimeState', SCHEMA_VERSION_KEY];
+
+/**
+ * Bring persisted data up to `CURRENT_SCHEMA_VERSION`.
+ *
+ * Must run inside the mutex before anything else reads storage during
+ * initialization. Data written before versioning has no `schemaVersion` key
+ * and is treated as version 1 — today's shape. Writes back only when a
+ * migration ran or the key was missing, so ordinary startups do no writes.
+ */
+export function runStorageMigrations(): Promise<void> {
+    return withStorageMutex(async () => {
+        const raw = await browser.storage.local.get(MIGRATION_KEYS);
+        const keyMissing = !(SCHEMA_VERSION_KEY in raw);
+        const storedVersion =
+            typeof raw[SCHEMA_VERSION_KEY] === 'number' ? (raw[SCHEMA_VERSION_KEY] as number) : 1;
+
+        const migrated = migrateData(raw, storedVersion);
+
+        // Nothing to persist when the stored data was already current.
+        if (!keyMissing && migrated.version === storedVersion) return;
+
+        if (
+            typeof migrated.data !== 'object' ||
+            migrated.data === null ||
+            Array.isArray(migrated.data)
+        ) {
+            throw new Error('Storage migration produced data that is not an object.');
+        }
+
+        await browser.storage.local.set({
+            ...(migrated.data as Record<string, unknown>),
+            [SCHEMA_VERSION_KEY]: migrated.version,
+        });
+
+        if (migrated.version !== storedVersion) {
+            console.log(
+                `[TimeWarden] Migrated storage from schema version ${storedVersion} to ${migrated.version}`,
+            );
+        } else {
+            console.log(`[TimeWarden] Initialized schema version ${CURRENT_SCHEMA_VERSION}`);
+        }
+    });
+}
+
+/**
+ * Replace domains, settings and usage in a single storage write.
+ * Runs inside the mutex so no tracking update can interleave.
+ */
+export function replaceStorageData(data: {
+    domains: DomainConfig[];
+    settings: GlobalSettings;
+    usage: DailyUsage[];
+}): Promise<void> {
+    return withStorageMutex(() =>
+        saveStorage({
+            domains: data.domains,
+            settings: data.settings,
+            usage: data.usage,
+        }),
+    );
+}
+
+/**
+ * Drop all persisted pause and grace bookkeeping in one write.
+ * In-memory and alarm clearing is owned by timer-engine / block-manager.
+ */
+export function clearPersistedRuntimeState(): Promise<void> {
+    return withStorageMutex(() => saveStorage({ runtimeState: {} }));
 }
 
 // ============================================================
