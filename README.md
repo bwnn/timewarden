@@ -202,9 +202,11 @@ The built extension is output to the `dist/` directory.
 | Command | Description |
 |---------|-------------|
 | `pnpm run dev` | Build in watch mode for development |
+| `pnpm run dev:firefox` | Build, watch, and run the extension in Firefox (`web-ext run`) |
 | `pnpm run build` | Production build to `dist/` |
 | `pnpm test` | Run the unit tests once with Vitest |
-| `pnpm run check` | Lint, typecheck, run Svelte checks and tests |
+| `pnpm run check` | Read-only gate: Biome check, typecheck, Svelte checks and tests |
+| `pnpm run fix` | Apply Biome lint and format fixes (`biome check --write`) |
 | `pnpm run lint` | Lint and format-check the repository with Biome |
 | `pnpm run lint:ext` | Validate the built extension with `web-ext lint` |
 | `pnpm run bundle:firefox` | Build and package into an unsigned `.zip` for Firefox |
@@ -215,7 +217,11 @@ The built extension is output to the `dist/` directory.
 
 `pnpm test` runs the Vitest unit tests once (`pnpm run test:watch` watches). The tests live next to the code as `src/**/*.test.ts` and only cover pure helpers, because modules that touch `browser.*` at import time cannot run under Node.
 
-`pnpm run check` is the quick local gate: it applies Biome fixes, typechecks, runs `svelte-check`, and runs the tests.
+`pnpm dev:firefox` runs one `vite build`, then `vite build --watch` and `web-ext run --source-dir dist` side by side, so a temporary Firefox profile opens with the extension loaded and picks up every rebuild. Ctrl+C stops both.
+
+`pnpm check` is the local gate and never modifies files: `biome check && tsc --noEmit && svelte-check && vitest run`. Use `pnpm fix` (`biome check --write`) to apply the Biome fixes it reports.
+
+Biome lints and formats `.svelte` files with its full Svelte support. The only rules disabled for them are markup-level a11y rules that flag the ARIA grid/tab/list patterns and the SVG hover targets in the dashboard chart (`biome.json` `overrides`); converting those to semantic elements is a separate refactor.
 
 CI runs on every push to `main` and on every pull request (`.github/workflows/ci.yml`): lint, typecheck, `svelte-check`, tests, build, and `web-ext lint`. Node comes from `.node-version` (currently 26), so use the same version locally.
 
