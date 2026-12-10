@@ -12,8 +12,7 @@
  */
 
 import { ALARM_PREFIX } from '$lib/constants';
-import type { DayOfWeek, DomainConfig } from '$lib/types';
-import { getCurrentPeriodDate, getEffectiveResetTime, parseTimeString } from '$lib/utils';
+import { getCurrentPeriodDate, getNextResetDate } from '$lib/utils';
 import { cancelGracePeriod, getGracePeriodDate } from './block-manager';
 import {
     getDomainConfig,
@@ -44,7 +43,7 @@ export async function scheduleNextReset(domain: string): Promise<void> {
     const now = new Date();
 
     // Determine the next reset time
-    const nextResetTime = computeNextResetTime(now, config, settings.resetTime);
+    const nextResetTime = getNextResetDate(config, settings.resetTime, now);
     if (!nextResetTime) return;
 
     const delayMs = nextResetTime.getTime() - now.getTime();
@@ -207,51 +206,4 @@ export async function checkMissedResets(): Promise<void> {
             `[TimeWarden] Checked reset for ${config.domain} (current period: ${currentDate})`,
         );
     }
-}
-
-// ============================================================
-// Helpers
-// ============================================================
-
-/**
- * Compute the next reset time for a domain after the given time.
- *
- * The reset time can differ per day-of-week. We check today's reset time
- * first — if it hasn't happened yet, that's the next reset. If it has,
- * we look at tomorrow's reset time.
- */
-function computeNextResetTime(
-    now: Date,
-    config: DomainConfig,
-    globalResetTime: string,
-): Date | null {
-    // Check today's reset time
-    const todayDay = String(now.getDay()) as DayOfWeek;
-    const todayResetStr = getEffectiveResetTime(config, todayDay, globalResetTime);
-    const todayParsed = parseTimeString(todayResetStr);
-
-    if (todayParsed) {
-        const resetToday = new Date(now);
-        resetToday.setHours(todayParsed.hours, todayParsed.minutes, 0, 0);
-
-        if (now < resetToday) {
-            // Today's reset hasn't happened yet
-            return resetToday;
-        }
-    }
-
-    // Today's reset already happened — check tomorrow
-    const tomorrow = new Date(now);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowDay = String(tomorrow.getDay()) as DayOfWeek;
-    const tomorrowResetStr = getEffectiveResetTime(config, tomorrowDay, globalResetTime);
-    const tomorrowParsed = parseTimeString(tomorrowResetStr);
-
-    if (tomorrowParsed) {
-        const resetTomorrow = new Date(tomorrow);
-        resetTomorrow.setHours(tomorrowParsed.hours, tomorrowParsed.minutes, 0, 0);
-        return resetTomorrow;
-    }
-
-    return null;
 }

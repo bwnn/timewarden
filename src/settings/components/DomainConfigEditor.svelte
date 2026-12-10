@@ -4,6 +4,7 @@ import {
     DEFAULT_MAX_PAUSES_PER_PERIOD,
     DEFAULT_PAUSE_ALLOWANCE_SECONDS,
     DEFAULT_PAUSE_DELAY_SECONDS,
+    MAX_BLOCK_SCHEDULES,
     MAX_LIMIT_SECONDS,
     MAX_PAUSE_DELAY_SECONDS,
     MAX_PAUSES_PER_PERIOD,
@@ -13,8 +14,15 @@ import {
 } from '$lib/constants';
 import { isValidRulePattern, normalizeRuleInput, parseRulePattern } from '$lib/domain-matcher';
 import { clampMaxPauses } from '$lib/pause';
-import type { DayOfWeek, DayOverride, DomainConfig, NotificationRule } from '$lib/types';
+import type {
+    BlockSchedule,
+    DayOfWeek,
+    DayOverride,
+    DomainConfig,
+    NotificationRule,
+} from '$lib/types';
 import { formatLimitSeconds } from '$lib/utils';
+import BlockScheduleEditor from './BlockScheduleEditor.svelte';
 import DayOverrideGrid from './DayOverrideGrid.svelte';
 import NotificationRulesEditor from './NotificationRulesEditor.svelte';
 import TimePicker from './TimePicker.svelte';
@@ -51,6 +59,7 @@ const defaultNewConfig: DomainConfig = {
     maxPausesPerPeriod: DEFAULT_MAX_PAUSES_PER_PERIOD,
     resetTime: null,
     dayOverrides: {},
+    blockSchedules: [],
     useGlobalNotifications: true,
 };
 
@@ -154,6 +163,10 @@ function handleDayOverridesChange(overrides: Partial<Record<DayOfWeek, DayOverri
     config.dayOverrides = overrides;
 }
 
+function handleBlockSchedulesChange(schedules: BlockSchedule[]) {
+    config.blockSchedules = schedules;
+}
+
 function handleNotificationModeChange(useGlobal: boolean) {
     config.useGlobalNotifications = useGlobal;
     if (!useGlobal && !config.notificationRules) {
@@ -183,6 +196,9 @@ function handleRevert() {
 
 async function handleSave() {
     error = '';
+
+    // A config restored from older data may not carry the list yet.
+    config.blockSchedules ??= [];
 
     // Validate site pattern in add mode
     if (mode === 'add') {
@@ -229,6 +245,21 @@ async function handleSave() {
     ) {
         error = 'Max pauses per day must be a whole number between 0 and 20.';
         return;
+    }
+
+    if (config.blockSchedules.length > MAX_BLOCK_SCHEDULES) {
+        error = `At most ${MAX_BLOCK_SCHEDULES} blocked-hours windows are allowed.`;
+        return;
+    }
+    for (const schedule of config.blockSchedules) {
+        if (schedule.days.length === 0) {
+            error = 'Each blocked-hours window needs at least one day.';
+            return;
+        }
+        if (schedule.start === schedule.end) {
+            error = 'A blocked-hours window cannot start and end at the same time.';
+            return;
+        }
     }
 
     saveStatus = 'saving';
@@ -499,6 +530,15 @@ async function handleSave() {
             defaultResetTime={effectiveResetTime}
             {lockedDay}
             onchange={handleDayOverridesChange}
+          />
+        </div>
+
+        <!-- Blocked Hours -->
+        <div>
+          <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Blocked Hours</span>
+          <BlockScheduleEditor
+            schedules={config.blockSchedules ?? []}
+            onchange={handleBlockSchedulesChange}
           />
         </div>
 

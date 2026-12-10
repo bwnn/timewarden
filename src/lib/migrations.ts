@@ -11,7 +11,7 @@
  */
 
 /** Schema version written by this build. */
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 /** Upgrade a raw storage object from one version to the next. */
 export type MigrationStep = (data: unknown) => unknown;
@@ -52,6 +52,31 @@ export const MIGRATIONS: MigrationTable = {
                         if (!isRecord(usage)) return usage;
                         return { pauseCount: 0, ...usage };
                     }),
+                };
+            });
+        }
+
+        return migrated;
+    },
+
+    /**
+     * Version 2 -> 3: add an empty blocked-hours list to every site.
+     *
+     * The default is placed before the existing properties so a window list
+     * already present wins, which makes the step idempotent. Non-object
+     * entries are passed through untouched.
+     */
+    2: (data) => {
+        if (!isRecord(data)) return data;
+
+        const migrated: Record<string, unknown> = { ...data };
+
+        if (Array.isArray(data.domains)) {
+            migrated.domains = data.domains.map((domain) => {
+                if (!isRecord(domain)) return domain;
+                return {
+                    blockSchedules: [],
+                    ...domain,
                 };
             });
         }

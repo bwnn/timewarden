@@ -46,15 +46,20 @@ describe('runStorageMigrations', () => {
 
         await runStorageMigrations();
 
-        expect(storageData[SCHEMA_VERSION_KEY]).toBe(2);
+        expect(storageData[SCHEMA_VERSION_KEY]).toBe(3);
         expect(storageData.domains).toEqual([
-            { domain: 'example.com', pauseDelaySeconds: 0, maxPausesPerPeriod: 0 },
+            {
+                domain: 'example.com',
+                pauseDelaySeconds: 0,
+                maxPausesPerPeriod: 0,
+                blockSchedules: [],
+            },
         ]);
         expect(setCalls).toBe(1);
     });
 
     it('does not write when the stored version is already current', async () => {
-        storageData[SCHEMA_VERSION_KEY] = 2;
+        storageData[SCHEMA_VERSION_KEY] = 3;
         storageData.domains = [];
 
         await runStorageMigrations();
@@ -73,7 +78,7 @@ describe('runStorageMigrations', () => {
 
         await runStorageMigrations();
 
-        expect(storageData[SCHEMA_VERSION_KEY]).toBe(2);
+        expect(storageData[SCHEMA_VERSION_KEY]).toBe(3);
         expect(storageData.migrated).toBe(true);
         expect(setCalls).toBe(1);
     });

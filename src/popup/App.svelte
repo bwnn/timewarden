@@ -70,6 +70,14 @@ async function handlePause(): Promise<PauseToggleResponse | null> {
     }
 }
 
+/** Format a block's ISO end time as a local clock time. */
+function formatBlockedUntil(value: string | null): string | null {
+    if (!value) return null;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
 function openSettings(): void {
     browser.tabs.create({ url: browser.runtime.getURL('settings.html') });
     window.close();
@@ -186,11 +194,23 @@ onDestroy(() => {
     {#if currentStatus}
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
         {#if currentStatus.isBlocked}
-          <div class="text-center py-2">
-            <div class="text-sm font-medium text-gray-900 dark:text-gray-100">{currentStatus.domain}</div>
-            <div class="text-lg font-bold text-red-600 dark:text-red-400 mt-1" role="alert">BLOCKED</div>
-            <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">Time limit reached for today</div>
-          </div>
+          {#if currentStatus.blockReason === 'schedule'}
+            <div class="text-center py-2">
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100">{currentStatus.domain}</div>
+              <div class="text-lg font-bold text-red-600 dark:text-red-400 mt-1" role="alert">
+                {formatBlockedUntil(currentStatus.blockedUntil)
+                  ? `Blocked until ${formatBlockedUntil(currentStatus.blockedUntil)} (scheduled)`
+                  : 'Blocked (scheduled)'}
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">Blocked hours for this site</div>
+            </div>
+          {:else}
+            <div class="text-center py-2">
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100">{currentStatus.domain}</div>
+              <div class="text-lg font-bold text-red-600 dark:text-red-400 mt-1" role="alert">BLOCKED</div>
+              <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">Time limit reached for today</div>
+            </div>
+          {/if}
         {:else}
           <DomainStatus status={currentStatus} onpause={handlePause} />
         {/if}

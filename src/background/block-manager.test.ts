@@ -94,8 +94,16 @@ let openTabs: Array<{ id: number; url: string }> = [];
     },
 };
 
-const { blockDomain, cancelGracePeriod, handleGraceEndAlarm, restoreGraceState, startGracePeriod } =
-    await import('./block-manager');
+const {
+    blockDomain,
+    cancelGracePeriod,
+    enforceExistingBlocks,
+    getBlockedPageUrl,
+    getRuleBlockState,
+    handleGraceEndAlarm,
+    restoreGraceState,
+    startGracePeriod,
+} = await import('./block-manager');
 const { getRuntimeState } = await import('./storage-manager');
 const { tabDomainMap } = await import('./tab-tracker');
 
@@ -112,6 +120,7 @@ function makeConfig(overrides: Partial<DomainConfig> = {}): DomainConfig {
         maxPausesPerPeriod: 0,
         resetTime: '00:00',
         dayOverrides: {},
+        blockSchedules: [],
         useGlobalNotifications: true,
         ...overrides,
     };
@@ -209,8 +218,12 @@ describe('blockDomain', () => {
 
         await blockDomain(DOMAIN);
 
+        const originalUrl = 'https://example.com/shorts/abc';
         expect(redirectedTabs).toEqual([
-            { tabId: 7, url: `moz-extension://test/blocked.html?domain=${DOMAIN}` },
+            {
+                tabId: 7,
+                url: `moz-extension://test/blocked.html?domain=${DOMAIN}&from=${encodeURIComponent(originalUrl)}`,
+            },
         ]);
     });
 });
@@ -261,5 +274,94 @@ describe('grace periods and resets', () => {
         expect(redirectedTabs).toEqual([]);
         const runtime = storageData.runtimeState as { grace?: Record<string, unknown> };
         expect(runtime.grace?.[DOMAIN]).toBeUndefined();
+    });
+});
+
+describe('getBlockedPageUrl', () => {
+    it('adds an encoded from parameter for real navigations', () => {
+        const from = 'https://example.com/shorts/abc?x=1&y=2';
+
+        expect(getBlockedPageUrl(DOMAIN, from)).toBe(
+            `moz-extension://test/blocked.html?domain=${DOMAIN}&from=${encodeURIComponent(from)}`,
+        );
+    });
+
+    it('drops missing or non-http(s) from values', () => {
+        const expected = `moz-extension://test/blocked.html?domain=${DOMAIN}`;
+
+        expect(getBlockedPageUrl(DOMAIN)).toBe(expected);
+        expect(getBlockedPageUrl(DOMAIN, 'about:blank')).toBe(expected);
+        expect(getBlockedPageUrl(DOMAIN, 'moz-extension://test/blocked.html')).toBe(expected);
+    });
+});
+
+describe('getRuleBlockState', () => {
+    function seedWithWindows(windows: DomainConfig['blockSchedules']): void {
+        seedPeriods();
+        storageData.domains = [makeConfig({ blockSchedules: windows })];
+    }
+
+    it('reports a schedule block with the window end', async () => {
+        // Friday 2026-01-16 10:00, inside a Friday 09:00-17:00 window.
+        seedWithWindows([{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }]);
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'schedule',
+            until: new Date(2026, 0, 16, 17, 0).toISOString(),
+        });
+    });
+
+    it('returns null outside a window and when the rule is disabled', async () => {
+        seedWithWindows([{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }]);
+        vi.setSystemTime(new Date(2026, 0, 16, 18, 0));
+        expect(await getRuleBlockState(DOMAIN)).toBeNull();
+
+        storageData.domains = [
+            makeConfig({
+                enabled: false,
+                blockSchedules: [{ id: 'w', days: ['5'], start: '00:00', end: '23:59' }],
+            }),
+        ];
+        expect(await getRuleBlockState(DOMAIN)).toBeNull();
+    });
+
+    it('prefers the limit block and reports the next reset', async () => {
+        seedWithWindows([{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }]);
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [makeUsage({ blocked: true, blockedAt: '2026-01-16T09:00:00.000Z' })],
+            },
+        ];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'limit',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+});
+
+describe('enforceExistingBlocks', () => {
+    it('redirects tabs of rules in an active window', async () => {
+        storageData.domains = [
+            makeConfig({
+                blockSchedules: [{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }],
+            }),
+        ];
+        storageData.settings = { ...settings };
+        storageData.usage = [{ date: '2026-01-16', domains: [makeUsage()] }];
+        openTabs = [{ id: 7, url: 'https://example.com/watch' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        await enforceExistingBlocks();
+
+        expect(redirectedTabs).toEqual([
+            {
+                tabId: 7,
+                url: `moz-extension://test/blocked.html?domain=${DOMAIN}&from=${encodeURIComponent('https://example.com/watch')}`,
+            },
+        ]);
     });
 });

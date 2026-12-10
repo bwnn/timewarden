@@ -13,6 +13,14 @@ let error = $state<string | null>(null);
 let stats = $state<BlockedStatusResponse | null>(null);
 let domain = $state('');
 let cleanupTheme: (() => void) | null = null;
+/** Validated original URL to offer after a scheduled block ends. */
+let continueUrl = $state<string | null>(null);
+/** Whether this page ever showed a scheduled block (limit blocks get no link). */
+let sawScheduleBlock = $state(false);
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Check every 30 seconds whether the block has cleared. */
+const POLL_INTERVAL_MS = 30_000;
 
 // ============================================================
 // Helpers
@@ -42,9 +50,47 @@ function formatResetTime(resetTime: string): string {
     return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
+/** Format an ISO timestamp as a local clock time. */
+function formatBlockedUntil(value: string | null): string {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Only http(s) URLs may be offered as a continue link. Everything else
+ * (extension pages, about:, malformed input) is dropped.
+ */
+function resolveContinueUrl(value: string | null): string | null {
+    if (!value) return null;
+    try {
+        const url = new URL(value);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+        return url.href;
+    } catch {
+        return null;
+    }
+}
+
 // ============================================================
 // Data Loading
 // ============================================================
+
+/** Refresh the block state; the block may clear while this page is open. */
+async function refreshStatus(): Promise<void> {
+    if (!domain) return;
+
+    try {
+        const next = await getBlockedStatus(domain);
+        stats = next;
+        if (next.blockReason === 'schedule') {
+            sawScheduleBlock = true;
+        }
+    } catch (err) {
+        console.warn('[TimeWarden] Failed to refresh blocked status:', err);
+    }
+}
 
 async function loadData(): Promise<void> {
     // Extract domain from URL query params
@@ -58,9 +104,13 @@ async function loadData(): Promise<void> {
     }
 
     domain = domainParam;
+    continueUrl = resolveContinueUrl(params.get('from'));
 
     try {
         stats = await getBlockedStatus(domain);
+        if (stats.blockReason === 'schedule') {
+            sawScheduleBlock = true;
+        }
         loading = false;
     } catch (err) {
         console.error('[TimeWarden] Failed to load blocked status:', err);
@@ -78,10 +128,20 @@ onMount(async () => {
         cleanupTheme = initTheme('system');
     }
 
-    loadData();
+    await loadData();
+
+    if (domain) {
+        pollTimer = setInterval(() => {
+            refreshStatus();
+        }, POLL_INTERVAL_MS);
+    }
 });
 
 onDestroy(() => {
+    if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+    }
     if (cleanupTheme) cleanupTheme();
 });
 
@@ -118,83 +178,176 @@ function openDashboard(): void {
     </div>
   {:else if stats}
     <div class="max-w-md w-full">
-      <!-- Header -->
-      <div class="text-center mb-8">
-        <div class="inline-flex items-center justify-center w-16 h-16 bg-red-100 dark:bg-red-900/40 rounded-full mb-4">
-          <svg class="w-8 h-8 text-red-500 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+      {#if stats.blockReason === 'schedule'}
+        <!-- Scheduled block -->
+        <div class="text-center mb-8">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-red-100 dark:bg-red-900/40 rounded-full mb-4">
+            <svg class="w-8 h-8 text-red-500 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Scheduled block</h1>
+          <p class="text-gray-500 dark:text-gray-400 text-lg">
+            <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{stats.domain}</span>
+            {#if formatBlockedUntil(stats.blockedUntil)}
+              is blocked until {formatBlockedUntil(stats.blockedUntil)}
+            {:else}
+              is blocked by a schedule
+            {/if}
+          </p>
         </div>
-        <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Time's Up</h1>
-        <p class="text-gray-500 dark:text-gray-400 text-lg">
-          <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{domain}</span> is done for today
-        </p>
-      </div>
 
-      <!-- Stats Card -->
-      <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
-        <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
-          Today's Stats
-        </h2>
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
+          <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
+            Blocked Hours
+          </h2>
 
-        <dl class="space-y-4">
-          <!-- Time Used -->
-          <div class="flex items-center justify-between">
-            <dt class="text-gray-600 dark:text-gray-400">Time Used</dt>
-            <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.timeSpentSeconds)}</dd>
+          <dl class="space-y-4">
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Rule</dt>
+              <dd class="font-semibold font-mono text-gray-900 dark:text-gray-100">{stats.domain}</dd>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Blocked Until</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">
+                {formatBlockedUntil(stats.blockedUntil) || 'End of window'}
+              </dd>
+            </div>
+
+            <hr class="border-gray-100 dark:border-gray-700" />
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Time Used Today</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.timeSpentSeconds)}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="flex gap-3">
+          <button
+            onclick={closeTab}
+            class="flex-1 px-4 py-3 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg font-medium hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors cursor-pointer"
+          >
+            Close Tab
+          </button>
+          <button
+            onclick={openDashboard}
+            class="flex-1 px-4 py-3 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+          >
+            Dashboard
+          </button>
+        </div>
+      {:else if stats.blockReason === null}
+        <!-- Block cleared while this page was open -->
+        <div class="text-center mb-8">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-green-100 dark:bg-green-900/40 rounded-full mb-4">
+            <svg class="w-8 h-8 text-green-600 dark:text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
           </div>
+          <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Block lifted</h1>
+          <p class="text-gray-500 dark:text-gray-400 text-lg">
+            <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{stats.domain}</span> is available again
+          </p>
+        </div>
 
-          <!-- Limit -->
-          <div class="flex items-center justify-between">
-            <dt class="text-gray-600 dark:text-gray-400">Daily Limit</dt>
-            <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.limitSeconds)}</dd>
+        <div class="flex gap-3">
+          {#if continueUrl && sawScheduleBlock}
+            <a
+              href={continueUrl}
+              rel="noopener noreferrer"
+              class="flex-1 text-center px-4 py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
+            >
+              Continue to site
+            </a>
+          {/if}
+          <button
+            onclick={closeTab}
+            class="flex-1 px-4 py-3 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg font-medium hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors cursor-pointer"
+          >
+            Close Tab
+          </button>
+        </div>
+      {:else}
+        <!-- Daily limit reached (existing view) -->
+        <div class="text-center mb-8">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-red-100 dark:bg-red-900/40 rounded-full mb-4">
+            <svg class="w-8 h-8 text-red-500 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
           </div>
+          <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Time's Up</h1>
+          <p class="text-gray-500 dark:text-gray-400 text-lg">
+            <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{domain}</span> is done for today
+          </p>
+        </div>
 
-          <hr class="border-gray-100 dark:border-gray-700" />
+        <!-- Stats Card -->
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
+          <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
+            Today's Stats
+          </h2>
 
-          <!-- Sessions -->
-          <div class="flex items-center justify-between">
-            <dt class="text-gray-600 dark:text-gray-400">Sessions</dt>
-            <dd class="font-semibold text-gray-900 dark:text-gray-100">{stats.sessionCount}</dd>
-          </div>
+          <dl class="space-y-4">
+            <!-- Time Used -->
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Time Used</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.timeSpentSeconds)}</dd>
+            </div>
 
-          <!-- Longest Session -->
-          <div class="flex items-center justify-between">
-            <dt class="text-gray-600 dark:text-gray-400">Longest Session</dt>
-            <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.longestSessionSeconds)}</dd>
-          </div>
+            <!-- Limit -->
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Daily Limit</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.limitSeconds)}</dd>
+            </div>
 
-          <!-- Times Opened -->
-          <div class="flex items-center justify-between">
-            <dt class="text-gray-600 dark:text-gray-400">Times Opened</dt>
-            <dd class="font-semibold text-gray-900 dark:text-gray-100">{stats.visitCount}</dd>
-          </div>
+            <hr class="border-gray-100 dark:border-gray-700" />
 
-          <hr class="border-gray-100 dark:border-gray-700" />
+            <!-- Sessions -->
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Sessions</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{stats.sessionCount}</dd>
+            </div>
 
-          <!-- Resets At -->
-          <div class="flex items-center justify-between">
-            <dt class="text-gray-600 dark:text-gray-400">Resets At</dt>
-            <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatResetTime(stats.resetTime)}</dd>
-          </div>
-        </dl>
-      </div>
+            <!-- Longest Session -->
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Longest Session</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.longestSessionSeconds)}</dd>
+            </div>
 
-      <!-- Actions -->
-      <div class="flex gap-3">
-        <button
-          onclick={closeTab}
-          class="flex-1 px-4 py-3 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg font-medium hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors cursor-pointer"
-        >
-          Close Tab
-        </button>
-        <button
-          onclick={openDashboard}
-          class="flex-1 px-4 py-3 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
-        >
-          Dashboard
-        </button>
-      </div>
+            <!-- Times Opened -->
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Times Opened</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{stats.visitCount}</dd>
+            </div>
+
+            <hr class="border-gray-100 dark:border-gray-700" />
+
+            <!-- Resets At -->
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Resets At</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatResetTime(stats.resetTime)}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Actions -->
+        <div class="flex gap-3">
+          <button
+            onclick={closeTab}
+            class="flex-1 px-4 py-3 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg font-medium hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors cursor-pointer"
+          >
+            Close Tab
+          </button>
+          <button
+            onclick={openDashboard}
+            class="flex-1 px-4 py-3 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+          >
+            Dashboard
+          </button>
+        </div>
+      {/if}
 
       <!-- Subtle footer -->
       <p class="text-center text-xs text-gray-600 mt-6">

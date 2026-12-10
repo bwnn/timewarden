@@ -233,6 +233,41 @@ export function getCurrentPeriodDate(
     return formatDate(now);
 }
 
+/**
+ * Get the next reset moment after `now` for a domain.
+ *
+ * Today's effective reset time is used when it has not happened yet,
+ * otherwise tomorrow's (which may differ because of a day override).
+ * Returns null when neither reset time is valid.
+ */
+export function getNextResetDate(
+    config: DomainConfig,
+    globalResetTime: string,
+    now: Date = new Date(),
+): Date | null {
+    const todayReset = parseTimeString(
+        getEffectiveResetTime(config, String(now.getDay()) as DayOfWeek, globalResetTime),
+    );
+    if (todayReset) {
+        const resetToday = new Date(now);
+        resetToday.setHours(todayReset.hours, todayReset.minutes, 0, 0);
+        if (now < resetToday) return resetToday;
+    }
+
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowReset = parseTimeString(
+        getEffectiveResetTime(config, String(tomorrow.getDay()) as DayOfWeek, globalResetTime),
+    );
+    if (tomorrowReset) {
+        const resetTomorrow = new Date(tomorrow);
+        resetTomorrow.setHours(tomorrowReset.hours, tomorrowReset.minutes, 0, 0);
+        return resetTomorrow;
+    }
+
+    return null;
+}
+
 // ============================================================
 // Percentage / Progress Helpers
 // ============================================================

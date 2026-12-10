@@ -50,6 +50,9 @@ export const MAX_PAUSES_PER_PERIOD = 20;
 /** Pause delay choices offered in settings, in seconds */
 export const PAUSE_DELAY_OPTIONS = [0, 5, 10, 15, 30, 60] as const;
 
+/** Maximum number of blocked-hours windows per site */
+export const MAX_BLOCK_SCHEDULES = 10;
+
 /** Default daily limit in seconds for new domains (1 hour) */
 export const DEFAULT_DAILY_LIMIT_SECONDS = 3600;
 
@@ -68,6 +71,8 @@ export const ALARM_PREFIX = {
     NOTIFY_RULE: 'notify-rule-',
     LIMIT_REACHED: 'limit-',
     RESET: 'reset-',
+    /** Per-rule blocked-hours boundary alarm: "schedule-{domain}" */
+    SCHEDULE: 'schedule-',
 } as const;
 
 /** Separator between rule ID and domain in notification alarm names */

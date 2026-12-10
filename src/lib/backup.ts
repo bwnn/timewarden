@@ -9,6 +9,7 @@
  */
 
 import {
+    MAX_BLOCK_SCHEDULES,
     MAX_LIMIT_SECONDS,
     MAX_PAUSE_DELAY_SECONDS,
     MAX_PAUSES_PER_PERIOD,
@@ -18,6 +19,7 @@ import {
 import { isValidRulePattern } from './domain-matcher';
 import { CURRENT_SCHEMA_VERSION, migrateData } from './migrations';
 import type {
+    BlockSchedule,
     DailyUsage,
     DayOfWeek,
     DayOverride,
@@ -270,6 +272,7 @@ function validateDomain(value: unknown, index: number, seen: Set<string>): Domai
     const resetTime = readNullableTime(value.resetTime, `${itemLabel}: reset time`);
 
     const dayOverrides = validateDayOverrides(value.dayOverrides, itemLabel);
+    const blockSchedules = validateBlockSchedules(value.blockSchedules, itemLabel);
     const useGlobalNotifications = readBoolean(
         value.useGlobalNotifications,
         `${itemLabel}: "use global notifications"`,
@@ -285,6 +288,7 @@ function validateDomain(value: unknown, index: number, seen: Set<string>): Domai
         maxPausesPerPeriod,
         resetTime,
         dayOverrides,
+        blockSchedules,
         useGlobalNotifications,
     };
 
@@ -338,6 +342,56 @@ function validateDayOverrides(value: unknown, label: string): DomainConfig['dayO
     }
 
     return overrides;
+}
+
+function validateBlockSchedules(value: unknown, label: string): BlockSchedule[] {
+    // Older backups predate blocked hours; a missing list means "none".
+    if (value === undefined || value === null) return [];
+
+    if (!Array.isArray(value)) {
+        throw new Error(`${label}: blocked hours must be a list.`);
+    }
+    if (value.length > MAX_BLOCK_SCHEDULES) {
+        throw new Error(
+            `${label}: at most ${MAX_BLOCK_SCHEDULES} blocked-hours windows are allowed per site.`,
+        );
+    }
+
+    return value.map((rawWindow, index) => {
+        const windowLabel = `${label}: blocked hours #${index + 1}`;
+
+        if (!isRecord(rawWindow)) {
+            throw new Error(`${windowLabel}: expected an object.`);
+        }
+
+        const id = rawWindow.id;
+        if (typeof id !== 'string' || id.length === 0) {
+            throw new Error(`${windowLabel}: missing window id.`);
+        }
+
+        if (!Array.isArray(rawWindow.days) || rawWindow.days.length === 0) {
+            throw new Error(`${windowLabel}: select at least one day.`);
+        }
+
+        const days: DayOfWeek[] = [];
+        for (const day of rawWindow.days) {
+            if (typeof day !== 'string' || !DAY_KEYS.has(day)) {
+                throw new Error(`${windowLabel}: days must be between 0 (Sunday) and 6.`);
+            }
+            if (days.includes(day as DayOfWeek)) {
+                throw new Error(`${windowLabel}: day "${day}" is listed more than once.`);
+            }
+            days.push(day as DayOfWeek);
+        }
+
+        const start = readTime(rawWindow.start, `${windowLabel}: start time`);
+        const end = readTime(rawWindow.end, `${windowLabel}: end time`);
+        if (start === end) {
+            throw new Error(`${windowLabel}: start and end times must differ.`);
+        }
+
+        return { id, days, start, end };
+    });
 }
 
 // ============================================================

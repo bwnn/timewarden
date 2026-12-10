@@ -89,6 +89,7 @@ describe('filterByRange', () => {
                 maxPausesPerPeriod: 0,
                 resetTime: '04:00',
                 dayOverrides: {},
+                blockSchedules: [],
                 useGlobalNotifications: true,
             },
         ];
@@ -116,6 +117,7 @@ describe('getTodayUsage', () => {
         maxPausesPerPeriod: 0,
         resetTime,
         dayOverrides: {},
+        blockSchedules: [],
         useGlobalNotifications: true,
     });
 

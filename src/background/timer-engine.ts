@@ -17,7 +17,9 @@
 import { notifyRuleAlarmName, parseNotifyRuleAlarmName } from '$lib/alarm-names';
 import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
 import { canStartPause } from '$lib/pause';
+import { isInBlockWindow } from '$lib/schedule';
 import type {
+    BlockReason,
     NotificationRule,
     PauseToggleResponse,
     PersistedPauseState,
@@ -28,6 +30,7 @@ import {
     getCurrentPeriodDate,
     getDayOfWeekForDate,
     getEffectiveLimit,
+    getNextResetDate,
 } from '$lib/utils';
 import { getGraceRemainingSeconds, isDomainInGracePeriod, startGracePeriod } from './block-manager';
 import { notifyCustomRule } from './notification-manager';
@@ -72,9 +75,18 @@ const pausedDomains = new Map<string, PersistedPauseState>();
 // ============================================================
 
 /**
- * Reevaluation must be serialized to prevent race conditions.
- * Multiple rapid events (tab switch + URL change) could overlap
- * and produce incorrect storage writes at async yield points.
+ * The single serialized queue for tracking-state transitions.
+ *
+ * Rule: anything that starts, stops, flushes, pauses or resumes tracking —
+ * reevaluation, visits, the limit/reset/schedule/pause-end/grace-end alarm
+ * handlers, pause toggles and backup import — runs inside this queue, one
+ * operation at a time. Tab events only update the tab tracker's maps
+ * synchronously and then schedule a reevaluation.
+ *
+ * Code already running inside the queue must call the plain functions
+ * (`stopTracking`, `flushActiveTrackingImpl`, ...) and must never await
+ * `runSerialized`, `stopTrackingSerialized` or `flushActiveTracking`: that
+ * would wait on itself and deadlock.
  */
 let reevaluateQueue: Promise<void> = Promise.resolve();
 
@@ -101,6 +113,30 @@ function enqueue(fn: () => Promise<void>): void {
     });
 }
 
+/**
+ * Run an operation inside the serialized queue and resolve with its result
+ * (or reject with its error). Only call from OUTSIDE the queue.
+ */
+export function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        enqueue(async () => {
+            try {
+                resolve(await fn());
+            } catch (err) {
+                reject(err);
+            }
+        });
+    });
+}
+
+/**
+ * Stop tracking a domain through the serialized queue and wait for it.
+ * Only call from OUTSIDE the queue.
+ */
+export function stopTrackingSerialized(domain: string): Promise<void> {
+    return runSerialized(() => stopTracking(domain));
+}
+
 // ============================================================
 // Central State Machine
 // ============================================================
@@ -116,7 +152,7 @@ function enqueue(fn: () => Promise<void>): void {
  */
 async function reevaluateAllDomainsImpl(): Promise<void> {
     for (const [domain, tracking] of activeTracking) {
-        const shouldTrack = shouldTrackDomain(domain);
+        const shouldTrack = await shouldTrackDomain(domain);
 
         if (shouldTrack && !tracking.startedAt) {
             // START tracking
@@ -145,7 +181,7 @@ async function reevaluateAllDomainsImpl(): Promise<void> {
  *
  * @returns The tracking reason, or false if tracking should not be active
  */
-function shouldTrackDomain(domain: string): 'focused' | 'audible' | false {
+async function shouldTrackDomain(domain: string): Promise<'focused' | 'audible' | false> {
     if (isSystemIdle) return false;
 
     // Paused domains should not be tracked
@@ -153,6 +189,11 @@ function shouldTrackDomain(domain: string): 'focused' | 'audible' | false {
 
     const tracking = activeTracking.get(domain);
     if (!tracking || tracking.tabs.size === 0) return false;
+
+    // Blocked hours never count toward the daily limit.
+    const config = await getDomainConfig(domain);
+    if (!config?.enabled) return false;
+    if (isInBlockWindow(config.blockSchedules ?? [], new Date()).active) return false;
 
     // Check: is the active tab in the focused window one of this domain's tabs?
     if (focusedWindowId !== browser.windows.WINDOW_ID_NONE) {
@@ -201,6 +242,10 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
     const config = await getDomainConfig(domain);
     if (!config?.enabled) return;
 
+    // Never track inside blocked hours, even if a reevaluation raced the
+    // schedule alarm.
+    if (isInBlockWindow(config.blockSchedules ?? [], new Date()).active) return;
+
     const settings = await getGlobalSettings();
     const { usage } = await getOrCreateDomainUsage(config, settings);
 
@@ -247,7 +292,7 @@ async function startTracking(domain: string, reason: 'focused' | 'audible'): Pro
 /**
  * Stop tracking a domain: compute elapsed, accumulate time, end session, persist.
  */
-async function stopTracking(domain: string): Promise<void> {
+export async function stopTracking(domain: string): Promise<void> {
     const tracking = activeTracking.get(domain);
     if (!tracking?.startedAt) return;
 
@@ -538,6 +583,22 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         usage?.limitSeconds ?? getEffectiveLimit(config, getDayOfWeekForDate(date));
     const timeRemainingSeconds = Math.max(0, limitSeconds - timeSpentSeconds);
 
+    // Resolve why the site is blocked right now. A limit block wins when both
+    // apply so the blocked page keeps its "Time's Up" view.
+    const now = new Date();
+    const windowState = isInBlockWindow(config.blockSchedules ?? [], now);
+    const isLimitBlocked = usage?.blocked ?? false;
+
+    let blockReason: BlockReason | null = null;
+    let blockedUntil: string | null = null;
+    if (isLimitBlocked) {
+        blockReason = 'limit';
+        blockedUntil = getNextResetDate(config, settings.resetTime, now)?.toISOString() ?? null;
+    } else if (windowState.active) {
+        blockReason = 'schedule';
+        blockedUntil = windowState.endsAt.toISOString();
+    }
+
     // Compute pause state
     const pauseInfo = getPauseState(
         domain,
@@ -554,7 +615,9 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         sessionCount: usage?.sessions.length ?? 0,
         isPaused: pauseInfo.isPaused,
         pauseRemainingSeconds: pauseInfo.pauseRemainingSeconds,
-        isBlocked: usage?.blocked ?? false,
+        isBlocked: isLimitBlocked || windowState.active,
+        blockReason,
+        blockedUntil,
         isTracking,
         trackingReason: tracking?.reason ?? null,
         isInGracePeriod: isDomainInGracePeriod(domain),
@@ -594,6 +657,8 @@ function defaultStatusResponse(domain: string): StatusResponse {
         isPaused: false,
         pauseRemainingSeconds: 0,
         isBlocked: false,
+        blockReason: null,
+        blockedUntil: null,
         isTracking: false,
         trackingReason: null,
         isInGracePeriod: false,
@@ -670,16 +735,12 @@ export function getLastFlushAt(): number {
  * Must be serialized because flushActiveTrackingImpl modifies tracking.startedAt
  * — running it concurrently with startTracking/stopTracking would cause races.
  *
- * Returns a Promise that resolves when the flush completes (so the caller
- * can chain updateBadge after).
+ * Returns a Promise that settles when the flush completes (so the caller
+ * can chain updateBadge after). Only call from OUTSIDE the queue; code
+ * inside the queue calls `flushActiveTrackingImpl` directly.
  */
 export function flushActiveTracking(): Promise<void> {
-    return new Promise<void>((resolve) => {
-        enqueue(async () => {
-            await flushActiveTrackingImpl();
-            resolve();
-        });
-    });
+    return runSerialized(flushActiveTrackingImpl);
 }
 
 /**
@@ -692,7 +753,7 @@ export function flushActiveTracking(): Promise<void> {
  *
  * Must run inside the serialized queue to avoid races with start/stop.
  */
-async function flushActiveTrackingImpl(): Promise<void> {
+export async function flushActiveTrackingImpl(): Promise<void> {
     const now = Date.now();
 
     for (const [domain, tracking] of activeTracking) {
@@ -729,9 +790,10 @@ async function flushActiveTrackingImpl(): Promise<void> {
 /**
  * Stop every active tracking session without touching storage.
  *
- * Callers must flush first (`flushActiveTracking`) so the elapsed time is
- * already persisted. Used before replacing storage wholesale on import: no
- * tracking write may land after the new data is written.
+ * Must run inside the serialized queue, after `flushActiveTrackingImpl` so
+ * the elapsed time is already persisted. Used before replacing storage
+ * wholesale on import: no tracking write may land after the new data is
+ * written.
  */
 export async function stopAllTracking(): Promise<void> {
     for (const [domain, tracking] of activeTracking) {

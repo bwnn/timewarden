@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { domainForAlarm, notifyRuleAlarmName, parseNotifyRuleAlarmName } from './alarm-names';
+import {
+    domainForAlarm,
+    domainForScheduleAlarm,
+    isScheduleAlarm,
+    notifyRuleAlarmName,
+    parseNotifyRuleAlarmName,
+    scheduleAlarmName,
+} from './alarm-names';
 
 describe('parseNotifyRuleAlarmName', () => {
     it('round-trips a simple rule ID and pattern', () => {
@@ -33,10 +40,29 @@ describe('parseNotifyRuleAlarmName', () => {
     });
 });
 
+describe('schedule alarms', () => {
+    it('round-trips a site pattern', () => {
+        const name = scheduleAlarmName('youtube.com/shorts');
+        expect(name).toBe('schedule-youtube.com/shorts');
+        expect(isScheduleAlarm(name)).toBe(true);
+        expect(domainForScheduleAlarm(name)).toBe('youtube.com/shorts');
+    });
+
+    it('rejects unrelated alarms', () => {
+        expect(isScheduleAlarm('reset-example.com')).toBe(false);
+        expect(domainForScheduleAlarm('reset-example.com')).toBeNull();
+        expect(domainForScheduleAlarm('schedule-')).toBeNull();
+    });
+});
+
 describe('domainForAlarm', () => {
     it('extracts patterns from reset and limit alarms', () => {
         expect(domainForAlarm('reset-youtube.com/shorts')).toBe('youtube.com/shorts');
         expect(domainForAlarm('limit-*.example.com')).toBe('*.example.com');
+    });
+
+    it('extracts the pattern from blocked-hours alarms', () => {
+        expect(domainForAlarm('schedule-youtube.com/shorts')).toBe('youtube.com/shorts');
     });
 
     it('extracts the pattern from notification rule alarms', () => {
