@@ -13,8 +13,16 @@
 
 import type { GlobalSettings } from './types';
 
+/**
+ * The theme currently applied to the document. The media query listener reads
+ * this instead of the value captured at init time, so switching to or away
+ * from 'system' later still works.
+ */
+let currentTheme: GlobalSettings['theme'] = 'system';
+
 /** Apply a theme setting to the document root. */
 export function applyTheme(theme: GlobalSettings['theme']): void {
+    currentTheme = theme;
     const root = document.documentElement;
 
     if (theme === 'dark') {
@@ -30,18 +38,16 @@ export function applyTheme(theme: GlobalSettings['theme']): void {
 
 /**
  * Initialize the theme system.
- * Loads the theme setting from storage and applies it.
- * Also listens for OS theme changes when in 'system' mode.
+ * Applies the given theme (or 'system' when omitted) and listens for OS theme
+ * changes, which only take effect while the current theme is 'system'.
  *
  * Returns a cleanup function to remove the media query listener.
  */
 export function initTheme(settingsTheme?: GlobalSettings['theme']): () => void {
-    const theme = settingsTheme ?? 'system';
-    applyTheme(theme);
+    applyTheme(settingsTheme ?? 'system');
 
     // Listen for OS preference changes
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const currentTheme = theme;
 
     function handleChange(): void {
         if (currentTheme === 'system') {
@@ -54,12 +60,4 @@ export function initTheme(settingsTheme?: GlobalSettings['theme']): () => void {
     return () => {
         mediaQuery.removeEventListener('change', handleChange);
     };
-}
-
-/**
- * Update the tracked theme and re-apply it.
- * Used when the user changes the theme in settings.
- */
-export function setTheme(theme: GlobalSettings['theme']): void {
-    applyTheme(theme);
 }

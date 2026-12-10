@@ -73,6 +73,7 @@ let domainInput = $state(mode === 'add' ? '' : config.domain);
 let showAdvanced = $state(mode === 'edit');
 let error = $state('');
 let saveStatus = $state<'idle' | 'saving' | 'saved' | 'error'>('idle');
+let saveErrorMessage = $state('');
 
 // -- Derived -------------------------------------------------------
 
@@ -190,6 +191,7 @@ async function handleSave() {
     }
 
     saveStatus = 'saving';
+    saveErrorMessage = '';
     try {
         await onsave($state.snapshot(config) as DomainConfig);
         if (mode === 'edit') {
@@ -203,7 +205,8 @@ async function handleSave() {
             }, 2000);
         }
         // In add mode, the parent will unmount this component (showAddForm = false)
-    } catch {
+    } catch (err) {
+        saveErrorMessage = err instanceof Error ? err.message : '';
         saveStatus = 'error';
     }
 }
@@ -300,10 +303,15 @@ async function handleSave() {
                  focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
         />
         <span class="text-sm text-gray-500 dark:text-gray-400">s</span>
-        <span class="text-xs text-gray-400 dark:text-gray-500 ml-2">
+        <span class="text-xs text-gray-500 ml-2">
           ({formatLimitSeconds(config.dailyLimitSeconds)})
         </span>
       </div>
+      {#if lockedDay !== null}
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          Changes to the limit and reset time apply from the next reset.
+        </p>
+      {/if}
     </div>
 
     <!-- Advanced Options Toggle -->
@@ -340,7 +348,7 @@ async function handleSave() {
               />
               <span class="text-sm text-gray-700 dark:text-gray-300">
                 Use global default
-                <span class="text-gray-400 dark:text-gray-500">({globalResetTime})</span>
+                <span class="text-gray-500">({globalResetTime})</span>
               </span>
             </label>
             <label class="flex items-center gap-2 cursor-pointer">
@@ -357,6 +365,8 @@ async function handleSave() {
               <div class="ml-6 w-28">
                 <TimePicker
                   value={config.resetTime ?? globalResetTime}
+                  id="domain-reset-time-{mode}"
+                  ariaLabel="Custom reset time"
                   onchange={handleResetChange}
                 />
               </div>
@@ -383,7 +393,7 @@ async function handleSave() {
             />
             <span class="text-sm text-gray-500 dark:text-gray-400">minutes per day</span>
           </div>
-          <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">Maximum time you can pause tracking per day</p>
+          <p class="text-xs text-gray-500 mt-1">Maximum time you can pause tracking per day</p>
         </div>
 
         <!-- Day Overrides -->
@@ -449,7 +459,9 @@ async function handleSave() {
     {#if saveStatus === 'saved'}
       <span class="text-sm text-green-600 dark:text-green-400" role="status">Saved!</span>
     {:else if saveStatus === 'error'}
-      <span class="text-sm text-red-600 dark:text-red-400" role="alert">Save failed</span>
+      <span class="text-sm text-red-600 dark:text-red-400" role="alert">
+        Save failed{saveErrorMessage ? `: ${saveErrorMessage}` : ''}
+      </span>
     {/if}
     {#if mode === 'edit' && isDirty}
       <button

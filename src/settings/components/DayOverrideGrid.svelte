@@ -166,7 +166,7 @@ function handleLimitSecsChange(day: DayOfWeek, newSecs: number) {
             class="w-14 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-1.5 py-1 text-sm text-center
                    focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
           />
-          <span class="text-xs text-gray-400 dark:text-gray-500">h</span>
+          <span class="text-xs text-gray-500">h</span>
           <label class="sr-only" for="limit-m-{day}">Minutes for {getDayShortName(day)}</label>
           <input
             id="limit-m-{day}"
@@ -178,7 +178,7 @@ function handleLimitSecsChange(day: DayOfWeek, newSecs: number) {
             class="w-14 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-1.5 py-1 text-sm text-center
                    focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
           />
-          <span class="text-xs text-gray-400 dark:text-gray-500">m</span>
+          <span class="text-xs text-gray-500">m</span>
           <label class="sr-only" for="limit-s-{day}">Seconds for {getDayShortName(day)}</label>
           <input
             id="limit-s-{day}"
@@ -190,11 +190,11 @@ function handleLimitSecsChange(day: DayOfWeek, newSecs: number) {
             class="w-14 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-1.5 py-1 text-sm text-center
                    focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
           />
-          <span class="text-xs text-gray-400 dark:text-gray-500">s</span>
+          <span class="text-xs text-gray-500">s</span>
           <button
             type="button"
             onclick={() => clearLimitOverride(day)}
-            class="ml-1 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 text-sm leading-none"
+            class="ml-1 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 text-sm leading-none"
             title="Revert to default"
             aria-label="Clear limit override for {getDayShortName(day)}"
           >&times;</button>
@@ -205,7 +205,7 @@ function handleLimitSecsChange(day: DayOfWeek, newSecs: number) {
             class="text-sm text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30
                    px-2 py-1 rounded transition-colors truncate"
           >
-            Default <span class="text-gray-400 dark:text-gray-500">({formatLimitSeconds(defaultLimitSeconds)})</span>
+            Default <span class="text-gray-500">({formatLimitSeconds(defaultLimitSeconds)})</span>
           </button>
         {/if}
       </div>
@@ -221,13 +221,15 @@ function handleLimitSecsChange(day: DayOfWeek, newSecs: number) {
           <div class="w-28">
             <TimePicker
               value={getResetTime(day)}
+              id="reset-override-{day}"
+              ariaLabel="Reset time for {getDayShortName(day)}"
               onchange={(v) => setResetOverride(day, v)}
             />
           </div>
           <button
             type="button"
             onclick={() => clearResetOverride(day)}
-            class="ml-1 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 text-sm leading-none"
+            class="ml-1 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 text-sm leading-none"
             title="Revert to default"
             aria-label="Clear reset time override for {getDayShortName(day)}"
           >&times;</button>
@@ -238,7 +240,7 @@ function handleLimitSecsChange(day: DayOfWeek, newSecs: number) {
             class="text-sm text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30
                    px-2 py-1 rounded transition-colors truncate"
           >
-            Default <span class="text-gray-400 dark:text-gray-500">({defaultResetTime})</span>
+            Default <span class="text-gray-500">({defaultResetTime})</span>
           </button>
         {/if}
       </div>

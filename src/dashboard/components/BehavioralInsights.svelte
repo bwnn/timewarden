@@ -167,7 +167,7 @@ let weekdayVsWeekend = $derived.by(() => {
               style="height: {seconds > 0 ? Math.max(4, (seconds / maxHourUsage) * 100) : 0}%; background-color: {seconds > 0 ? `rgba(139, 92, 246, ${0.3 + 0.7 * (seconds / maxHourUsage)})` : 'var(--bar-empty, #f3f4f6)'}"
             ></div>
             {#if hour % 3 === 0}
-              <span class="text-xs text-gray-400 dark:text-gray-500" style="font-size: 9px">{formatHourShort(hour)}</span>
+              <span class="text-xs text-gray-500" style="font-size: 9px">{formatHourShort(hour)}</span>
             {/if}
           </div>
         {/each}

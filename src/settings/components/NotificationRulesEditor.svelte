@@ -250,7 +250,7 @@ function describeRule(rule: NotificationRule): string {
           <label class="block">
             <span class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-0.5">
               Message
-              <span class="font-normal text-gray-400 dark:text-gray-500">(use {'{domain}'} for domain name)</span>
+              <span class="font-normal text-gray-500">(use {'{domain}'} for domain name)</span>
             </span>
             <input
               type="text"

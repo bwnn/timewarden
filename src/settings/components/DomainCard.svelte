@@ -13,41 +13,39 @@ interface Props {
 let { config, isSelected, ontoggle, onselect, ondelete }: Props = $props();
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
-  class="flex items-center justify-between px-4 py-3 border cursor-pointer transition-colors select-none
+  class="flex items-center justify-between border transition-colors select-none
          bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50
          {isSelected ? 'rounded-t-lg border-b-0' : 'rounded-lg hover:border-gray-300 dark:hover:border-gray-600'}"
-  role="button"
-  tabindex="0"
-  aria-expanded={isSelected}
-  aria-label="{isSelected ? 'Collapse' : 'Expand'} settings for {config.domain}"
-  onclick={() => onselect(config.domain)}
 >
-  <!-- Left side: chevron + domain info -->
-  <div class="flex items-center gap-3 flex-1 min-w-0">
+  <!-- Left side: chevron + domain info (the card's expand/collapse control) -->
+  <button
+    type="button"
+    class="flex items-center gap-3 flex-1 min-w-0 px-4 py-3 text-left cursor-pointer"
+    aria-expanded={isSelected}
+    aria-label="{isSelected ? 'Collapse' : 'Expand'} settings for {config.domain}"
+    onclick={() => onselect(config.domain)}
+  >
     <!-- Chevron -->
     <svg
-      class="w-4 h-4 shrink-0 text-gray-400 dark:text-gray-500 transition-transform duration-200 {isSelected ? 'rotate-90' : ''}"
+      class="w-4 h-4 shrink-0 text-gray-500 transition-transform duration-200 {isSelected ? 'rotate-90' : ''}"
       fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"
     >
       <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
     </svg>
-    <div class="flex flex-col min-w-0">
+    <span class="flex flex-col min-w-0">
       <span class="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{config.domain}</span>
       <span class="text-xs text-gray-500 dark:text-gray-400">
         {formatLimitSeconds(config.dailyLimitSeconds)}/day
         {#if !config.enabled}
-          <span class="text-gray-400 dark:text-gray-500"> &middot; Disabled</span>
+          <span class="text-gray-500"> &middot; Disabled</span>
         {/if}
       </span>
-    </div>
-  </div>
+    </span>
+  </button>
 
   <!-- Right side: controls -->
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="flex items-center gap-3 ml-4 shrink-0" onclick={(e) => e.stopPropagation()} role="group">
+  <div class="flex items-center gap-3 ml-4 pr-4 shrink-0">
     <!-- Toggle switch -->
     <label class="relative inline-flex items-center cursor-pointer">
       <input

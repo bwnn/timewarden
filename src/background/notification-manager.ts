@@ -4,7 +4,7 @@
  * Responsibilities:
  * - Dispatch configurable notification rule alerts
  * - Dispatch "grace period starting" notification when limit is reached
- * - Track notification clicks to open the popup
+ * - Track notification clicks and open the dashboard
  * - Respect the user's notificationsEnabled setting
  *
  * Called by timer-engine.ts when alarm handlers fire.
@@ -97,9 +97,9 @@ export function initNotificationClickHandler(): void {
         // Clear the notification
         browser.notifications.clear(notificationId).catch(() => {});
 
-        // Open the popup by opening the extension action
-        // Note: browser.action.openPopup() may not be available in all contexts,
-        // so we just clear the notification and let the user click the icon.
-        console.log('[TimeWarden] Notification clicked:', notificationId);
+        // Open the dashboard in a new tab so the click does something useful
+        browser.tabs.create({ url: browser.runtime.getURL('dashboard.html') }).catch((err) => {
+            console.error('[TimeWarden] Failed to open dashboard from notification:', err);
+        });
     });
 }

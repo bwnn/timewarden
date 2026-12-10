@@ -5,7 +5,7 @@ import TimePicker from './TimePicker.svelte';
 
 interface Props {
     settings: GlobalSettings;
-    onsave: (settings: GlobalSettings) => void;
+    onsave: (settings: GlobalSettings) => void | Promise<void>;
 }
 
 let { settings, onsave }: Props = $props();
@@ -17,6 +17,7 @@ let theme = $state<GlobalSettings['theme']>('system');
 let notificationRules = $state<NotificationRule[]>([]);
 let saving = $state(false);
 let saved = $state(false);
+let saveError = $state('');
 
 // Sync local state when prop changes (initial load + after save)
 $effect(() => {
@@ -35,18 +36,27 @@ let isDirty = $derived(
 
 async function save() {
     saving = true;
-    onsave({
-        ...settings,
-        resetTime,
-        notificationsEnabled,
-        theme,
-        notificationRules: $state.snapshot(notificationRules) as NotificationRule[],
-    });
-    saving = false;
-    saved = true;
-    setTimeout(() => {
-        saved = false;
-    }, 2000);
+    saved = false;
+    saveError = '';
+
+    try {
+        await onsave({
+            ...settings,
+            resetTime,
+            notificationsEnabled,
+            theme,
+            notificationRules: $state.snapshot(notificationRules) as NotificationRule[],
+        });
+        // Only report success once the save has actually been persisted.
+        saved = true;
+        setTimeout(() => {
+            saved = false;
+        }, 2000);
+    } catch (err) {
+        saveError = err instanceof Error ? err.message : 'Failed to save settings';
+    } finally {
+        saving = false;
+    }
 }
 
 function revert() {
@@ -54,6 +64,7 @@ function revert() {
     notificationsEnabled = settings.notificationsEnabled;
     theme = settings.theme;
     notificationRules = settings.notificationRules ? [...settings.notificationRules] : [];
+    saveError = '';
 }
 
 function handleRulesChange(rules: NotificationRule[]) {
@@ -76,7 +87,11 @@ function handleRulesChange(rules: NotificationRule[]) {
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">When daily limits reset for all domains (unless overridden)</p>
       </div>
       <div class="w-28">
-        <TimePicker value={resetTime} onchange={(v) => (resetTime = v)} />
+        <TimePicker
+          value={resetTime}
+          id="global-reset-time"
+          onchange={(v) => (resetTime = v)}
+        />
       </div>
     </div>
 
@@ -138,9 +153,11 @@ function handleRulesChange(rules: NotificationRule[]) {
   </div>
 
   <!-- Save bar -->
-  {#if isDirty || saved}
+  {#if isDirty || saved || saveError}
     <div class="px-6 py-3 bg-gray-50 dark:bg-gray-800/50 border-t border-gray-200 dark:border-gray-700 rounded-b-lg flex items-center justify-end gap-3">
-      {#if saved}
+      {#if saveError}
+        <span class="text-sm text-red-600 dark:text-red-400" role="alert">Save failed: {saveError}</span>
+      {:else if saved}
         <span class="text-sm text-green-600 dark:text-green-400" role="status">Settings saved</span>
       {/if}
       {#if isDirty}

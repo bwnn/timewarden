@@ -5,8 +5,8 @@
  * No separate stats store is maintained.
  */
 
-import type { DailyUsage, Session } from '$lib/types';
-import { formatDate } from '$lib/utils';
+import type { DailyUsage, DomainConfig, DomainUsage, Session } from '$lib/types';
+import { formatDate, getCurrentPeriodDate } from '$lib/utils';
 
 // ============================================================
 // Types for aggregated data
@@ -89,25 +89,86 @@ export interface BehavioralInsightsData {
 // Filtering
 // ============================================================
 
+export type DateRange = '7d' | '14d' | '30d';
+
 /**
- * Filter usage data by date range. Returns entries within the last N days.
+ * Resolve the latest current period date across the configured domains.
+ *
+ * Usage is bucketed per "period date", and a domain's period can start before
+ * or after midnight, so the newest period date may be yesterday's date. Falls
+ * back to the calendar date when no configs are known.
  */
-export function filterByRange(usage: DailyUsage[], range: '7d' | '14d' | '30d'): DailyUsage[] {
+export function getRangeAnchorDate(
+    configs: DomainConfig[],
+    globalResetTime: string,
+    now: Date = new Date(),
+): string {
+    let anchor = '';
+
+    for (const config of configs) {
+        const periodDate = getCurrentPeriodDate(config, globalResetTime, now);
+        if (periodDate > anchor) anchor = periodDate;
+    }
+
+    return anchor || formatDate(now);
+}
+
+/**
+ * Filter usage data by date range. Returns entries in the last N periods,
+ * counted back from the newest current period date (not the calendar date).
+ */
+export function filterByRange(
+    usage: DailyUsage[],
+    range: DateRange,
+    configs: DomainConfig[] = [],
+    globalResetTime = '00:00',
+    now: Date = new Date(),
+): DailyUsage[] {
     const days = range === '7d' ? 7 : range === '14d' ? 14 : 30;
-    const now = new Date();
-    const cutoff = new Date(now);
-    cutoff.setDate(cutoff.getDate() - days);
-    const cutoffStr = formatDate(cutoff);
+    const anchor = new Date(`${getRangeAnchorDate(configs, globalResetTime, now)}T12:00:00`);
+    anchor.setDate(anchor.getDate() - days);
+    const cutoffStr = formatDate(anchor);
 
     return usage.filter((day) => day.date > cutoffStr);
 }
 
 /**
- * Get today's usage entry (or null if none exists).
+ * Get the current period's usage entry (or null if there is none).
+ *
+ * "Today" is each domain's own current period, which can still be yesterday's
+ * date before that domain's reset time. When no configs are supplied the plain
+ * calendar-date entry is returned.
  */
-export function getTodayUsage(usage: DailyUsage[]): DailyUsage | null {
-    const today = formatDate(new Date());
-    return usage.find((day) => day.date === today) ?? null;
+export function getTodayUsage(
+    usage: DailyUsage[],
+    configs: DomainConfig[] = [],
+    globalResetTime = '00:00',
+    now: Date = new Date(),
+): DailyUsage | null {
+    const byDate = new Map(usage.map((day) => [day.date, day]));
+
+    if (configs.length === 0) {
+        return byDate.get(formatDate(now)) ?? null;
+    }
+
+    const domains: DomainUsage[] = [];
+    const seen = new Set<string>();
+    let date = '';
+
+    for (const config of configs) {
+        if (seen.has(config.domain)) continue;
+        seen.add(config.domain);
+
+        const periodDate = getCurrentPeriodDate(config, globalResetTime, now);
+        const entry = byDate.get(periodDate)?.domains.find((d) => d.domain === config.domain);
+        if (!entry) continue;
+        if (!date) date = periodDate;
+        domains.push(entry);
+    }
+
+    if (domains.length === 0) return null;
+
+    return { date, domains };
 }
 
 // ============================================================
@@ -215,10 +276,17 @@ export function aggregateByDomain(usage: DailyUsage[]): DomainAggregate[] {
 /**
  * Generate a complete list of dates in range, filling gaps with zero-usage entries.
  * This ensures the chart shows all days, even those with no tracking.
+ *
+ * The window ends at `anchorDate` (the newest current period date by default)
+ * so it lines up with `filterByRange`.
  */
-export function fillDateGaps(summaries: DaySummary[], range: '7d' | '14d' | '30d'): DaySummary[] {
+export function fillDateGaps(
+    summaries: DaySummary[],
+    range: DateRange,
+    anchorDate: string = formatDate(new Date()),
+): DaySummary[] {
     const days = range === '7d' ? 7 : range === '14d' ? 14 : 30;
-    const now = new Date();
+    const anchor = new Date(`${anchorDate}T12:00:00`);
     const dateMap = new Map<string, DaySummary>();
 
     for (const s of summaries) {
@@ -227,7 +295,7 @@ export function fillDateGaps(summaries: DaySummary[], range: '7d' | '14d' | '30d
 
     const result: DaySummary[] = [];
     for (let i = days - 1; i >= 0; i--) {
-        const d = new Date(now);
+        const d = new Date(anchor);
         d.setDate(d.getDate() - i);
         const dateStr = formatDate(d);
         result.push(dateMap.get(dateStr) ?? { date: dateStr, totalSeconds: 0, domains: [] });
