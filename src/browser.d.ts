@@ -7,6 +7,11 @@
 
 declare namespace browser {
     namespace storage {
+        interface StorageChange {
+            oldValue?: unknown;
+            newValue?: unknown;
+        }
+
         interface StorageArea {
             get(keys?: string | string[] | null): Promise<Record<string, unknown>>;
             set(items: Record<string, unknown>): Promise<void>;
@@ -16,6 +21,15 @@ declare namespace browser {
         const local: StorageArea;
         /** Cleared when the browser restarts; survives event-page restarts. */
         const session: StorageArea;
+
+        const onChanged: {
+            addListener(
+                callback: (changes: Record<string, StorageChange>, areaName: string) => void,
+            ): void;
+            removeListener(
+                callback: (changes: Record<string, StorageChange>, areaName: string) => void,
+            ): void;
+        };
     }
 
     namespace runtime {
