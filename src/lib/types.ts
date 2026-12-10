@@ -121,6 +121,54 @@ export interface GlobalSettings {
 }
 
 // ============================================================
+// Persisted Runtime State
+// ============================================================
+
+/**
+ * Pause bookkeeping for a single domain.
+ * Persisted in storage.local so an event-page restart mid-pause does not
+ * lose the paused seconds or the pending pause-end alarm.
+ */
+export interface PersistedPauseState {
+    /** Timestamp (ms) when the pause started */
+    pausedAt: number;
+    /** Pause seconds already consumed in the period BEFORE this pause */
+    previousPausedSeconds: number;
+    /** Total pause allowance for this domain in seconds */
+    allowanceSeconds: number;
+    /** Period date ("YYYY-MM-DD") this pause is charged to */
+    periodDate: string;
+}
+
+/**
+ * Grace-period bookkeeping for a single domain.
+ * Persisted in storage.local so an event-page restart during grace does not
+ * lose the pending block — and so the block can be attributed to the period
+ * the grace was started in, not whichever period is current when it ends.
+ */
+export interface PersistedGraceState {
+    /** Timestamp (ms) when the grace period ends */
+    endsAt: number;
+    /** Period date ("YYYY-MM-DD") the grace period was started in */
+    periodDate: string;
+}
+
+/**
+ * Transient state that must survive an event-page restart.
+ * Stored in storage.local under the top-level `runtimeState` key.
+ */
+export interface RuntimeState {
+    /** domain -> pause state, present only while paused */
+    pauses?: Record<string, PersistedPauseState>;
+    /**
+     * domain -> grace state, present only while counting down.
+     * Older versions stored a bare timestamp here; those legacy entries have no
+     * known period date and are dropped when grace is restored.
+     */
+    grace?: Record<string, PersistedGraceState | number>;
+}
+
+// ============================================================
 // Full Storage Shape
 // ============================================================
 
@@ -131,6 +179,8 @@ export interface StorageSchema {
     usage: DailyUsage[];
     /** Global settings */
     settings: GlobalSettings;
+    /** Runtime state that outlives an event-page restart (storage.local only) */
+    runtimeState?: RuntimeState;
 }
 
 // ============================================================

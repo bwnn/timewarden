@@ -20,12 +20,22 @@ import type { BlockedStatusResponse, Message } from '$lib/types';
 /** Alarm name for periodic badge text refresh */
 const BADGE_REFRESH_ALARM = 'badge-refresh';
 
+/**
+ * storage.session key guarding visit recovery. Firefox unloads idle event
+ * pages and reloads them on the next event, so initialization runs many times
+ * per browser session. Counting every open tab as a visit each time would
+ * inflate visit counts; this flag makes it happen once per browser session
+ * (storage.session is cleared on browser restart).
+ */
+const VISITS_RECOVERED_KEY = 'visitsRecoveredThisSession';
+
 import { getCurrentPeriodDate } from '$lib/utils';
 import {
     enforceExistingBlocks,
     handleGraceEndAlarm,
     handleNavigationCheck,
     isGraceEndAlarm,
+    restoreGraceState,
 } from './block-manager';
 import { initNotificationClickHandler } from './notification-manager';
 import {
@@ -60,6 +70,8 @@ import {
     handleVisit,
     isPauseEndAlarm,
     persistAllTracking,
+    rescheduleTrackingAlarms,
+    restorePauseState,
     scheduleReevaluation,
     togglePause as togglePauseImpl,
     updateBadge,
@@ -70,70 +82,124 @@ import {
 // ============================================================
 
 /**
- * Full initialization sequence.
- * Called on install, startup, and service worker restart.
+ * Memoized in-flight (or completed) initialization. Module load, onStartup
+ * and onInstalled can fire close together; all callers must await the SAME
+ * run so event listeners are registered exactly once.
  */
-/** Tracks whether initialization has completed to prevent duplicate setup */
-let initialized = false;
+let initPromise: Promise<void> | null = null;
 
-async function initialize(): Promise<void> {
-    try {
-        const storage = await loadStorage();
-        console.log('[TimeWarden] Background initializing', {
-            domains: storage.domains.length,
-            usageDays: storage.usage.length,
+/** Event listeners are registered once per event-page lifetime. */
+let listenersRegistered = false;
+
+/**
+ * Full initialization sequence.
+ * Called on install, startup, and event-page restart.
+ */
+function initialize(): Promise<void> {
+    if (!initPromise) {
+        initPromise = runInitialization().catch((err) => {
+            console.error('[TimeWarden] Initialization failed:', err);
+            // Release the memo so a later event can retry, and schedule one.
+            initPromise = null;
+            setTimeout(() => {
+                initialize();
+            }, 5000);
+        });
+    }
+    return initPromise;
+}
+
+async function runInitialization(): Promise<void> {
+    const storage = await loadStorage();
+    console.log('[TimeWarden] Background initializing', {
+        domains: storage.domains.length,
+        usageDays: storage.usage.length,
+    });
+
+    // 1. Register listeners exactly once (also guards against double
+    //    registration if initialization is ever re-entered)
+    if (!listenersRegistered) {
+        initTabTracker({
+            onStateChange: () => scheduleReevaluation(),
+            onVisit: (domain) => {
+                // Enqueued into the serialized reevaluation queue —
+                // no .catch needed since the queue handles errors internally
+                handleVisit(domain);
+            },
         });
 
-        // 1. Initialize the tab tracker with callbacks (idempotent — guards internally)
-        if (!initialized) {
-            initTabTracker({
-                onStateChange: () => scheduleReevaluation(),
-                onVisit: (domain) => {
-                    // Enqueued into the serialized reevaluation queue —
-                    // no .catch needed since the queue handles errors internally
-                    handleVisit(domain);
-                },
-            });
+        // 2. Initialize notification click handling
+        initNotificationClickHandler();
 
-            // 2. Initialize notification click handling
-            initNotificationClickHandler();
+        // 3. Register navigation interception for blocked domains
+        browser.tabs.onUpdated.addListener(handleNavigationCheck);
 
-            // 3. Register navigation interception for blocked domains
-            browser.tabs.onUpdated.addListener(handleNavigationCheck);
-        }
+        listenersRegistered = true;
+    }
 
-        // 4. Refresh the tracked domains cache
-        await refreshTrackedDomains();
+    // 4. Restore pause and grace state persisted before the previous
+    //    event-page unload. MUST happen before recovering tabs/reevaluating:
+    //    an expired pause is charged, an expired grace blocks immediately,
+    //    and a still-active pause/grace keeps the domain out of tracking.
+    await restorePauseState();
+    await restoreGraceState();
 
-        // 5. Recover tab state from all open tabs (count visits on startup)
-        await recoverTabState(true);
+    // 5. Refresh the tracked domains cache
+    await refreshTrackedDomains();
 
-        // 6. Check for missed resets (browser may have been closed during a reset)
-        await checkMissedResets();
+    // 6. Recover tab state from all open tabs. Visits are counted only once
+    //    per browser session: event-page unloads re-run this initialization,
+    //    and counting every open tab again would inflate visit counts.
+    await recoverTabState(await shouldCountRecoveredVisits());
 
-        // 7. Schedule reset alarms for all domains
-        await scheduleAllResets();
+    // 7. Check for missed resets (browser may have been closed during a reset)
+    await checkMissedResets();
 
-        // 8. Enforce existing blocks (redirect open tabs of blocked domains)
-        await enforceExistingBlocks();
+    // 8. Schedule reset alarms for all domains
+    await scheduleAllResets();
 
-        // 9. Schedule periodic badge refresh (every 30 seconds for time-remaining accuracy)
-        browser.alarms.create(BADGE_REFRESH_ALARM, { periodInMinutes: 0.5 });
+    // 9. Enforce existing blocks (redirect open tabs of blocked domains)
+    await enforceExistingBlocks();
 
-        // 10. Reevaluate all domains to start tracking if applicable
-        scheduleReevaluation();
+    // 10. Schedule periodic badge refresh / tracking flush (every 30 seconds)
+    browser.alarms.create(BADGE_REFRESH_ALARM, { periodInMinutes: 0.5 });
 
-        // 11. Initial badge update
-        updateBadge().catch((err) =>
-            console.error('[TimeWarden] Initial badge update error:', err),
-        );
+    // 11. Reevaluate all domains to start tracking if applicable
+    scheduleReevaluation();
 
-        initialized = true;
-        console.log('[TimeWarden] Background initialized');
+    // 12. Initial badge update
+    updateBadge().catch((err) => console.error('[TimeWarden] Initial badge update error:', err));
+
+    console.log('[TimeWarden] Background initialized');
+}
+
+/**
+ * Whether this initialization should count open tabs as visits.
+ *
+ * Returns true at most once per browser session. Anything unexpected
+ * (missing/unavailable storage.session) means "don't count" — an inflated
+ * visit count is worse than a missed one.
+ */
+async function shouldCountRecoveredVisits(): Promise<boolean> {
+    try {
+        const stored = await browser.storage.session.get(VISITS_RECOVERED_KEY);
+        if (stored[VISITS_RECOVERED_KEY]) return false;
+        await browser.storage.session.set({ [VISITS_RECOVERED_KEY]: true });
+        return true;
     } catch (err) {
-        console.error('[TimeWarden] Initialization failed:', err);
-        // Attempt basic recovery: schedule a retry after 5 seconds
-        setTimeout(() => initialize(), 5000);
+        console.warn('[TimeWarden] Session storage unavailable, not counting visits:', err);
+        return false;
+    }
+}
+
+/**
+ * Rebuild the threshold alarms of every currently-tracked domain.
+ * Called after settings/domain configs that notification rules come from change.
+ */
+async function rescheduleTrackedDomainAlarms(): Promise<void> {
+    for (const [domain, tracking] of activeTracking) {
+        if (tracking.startedAt == null) continue;
+        await rescheduleTrackingAlarms(domain);
     }
 }
 
@@ -164,6 +230,9 @@ browser.runtime.onMessage.addListener(
             case 'SAVE_GLOBAL_SETTINGS':
                 return safeHandler(async () => {
                     await saveGlobalSettings(message.settings);
+                    // Notification rules changed — rebuild threshold alarms for
+                    // domains that are already being tracked.
+                    await rescheduleTrackedDomainAlarms();
                     // Reset times may have changed — reschedule resets and refresh cache
                     await refreshTrackedDomains();
                     await scheduleAllResets();
@@ -174,6 +243,10 @@ browser.runtime.onMessage.addListener(
             case 'SAVE_DOMAIN_CONFIG':
                 return safeHandler(async () => {
                     await saveDomainConfig(message.config);
+                    // Notification rules may have changed for tracked domains —
+                    // rebuild their alarms from current usage before the
+                    // tracking map is cleared by the tab re-scan below.
+                    await rescheduleTrackedDomainAlarms();
                     // Domain config changed — refresh cache, scan existing tabs, and reschedule
                     await refreshTrackedDomains();
                     // Re-scan open tabs so that existing tabs matching the new/updated domain
@@ -203,7 +276,12 @@ browser.runtime.onMessage.addListener(
                 return safeHandler(() => getAllDomainStatus());
 
             case 'TOGGLE_PAUSE':
-                return safeHandler(() => togglePauseImpl(message.domain));
+                return safeHandler(async () => {
+                    // Restored pause state must exist before toggling, or a
+                    // paused domain could get a second pause record.
+                    await initialize();
+                    return togglePauseImpl(message.domain);
+                });
 
             case 'GET_DASHBOARD_DATA':
                 return safeHandler(async () => {
@@ -308,7 +386,12 @@ async function getBlockedStatusForDomain(domain: string): Promise<BlockedStatusR
 // Alarm Dispatcher
 // ============================================================
 
-browser.alarms.onAlarm.addListener((alarm) => {
+browser.alarms.onAlarm.addListener(async (alarm) => {
+    // Wait for the (memoized) initialization so restored pause/grace state is
+    // in place before an alarm handler inspects or mutates it. Without this,
+    // a pause-end alarm firing during startup could double-charge the pause.
+    await initialize();
+
     const { name } = alarm;
 
     if (name === BADGE_REFRESH_ALARM) {

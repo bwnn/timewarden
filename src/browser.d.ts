@@ -14,6 +14,8 @@ declare namespace browser {
             clear(): Promise<void>;
         }
         const local: StorageArea;
+        /** Cleared when the browser restarts; survives event-page restarts. */
+        const session: StorageArea;
     }
 
     namespace runtime {

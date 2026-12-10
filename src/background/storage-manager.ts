@@ -12,13 +12,20 @@
 import { DEFAULT_STORAGE, MAX_USAGE_DAYS } from '$lib/constants';
 import type {
     DailyUsage,
-    DayOfWeek,
     DomainConfig,
     DomainUsage,
     GlobalSettings,
+    PersistedGraceState,
+    PersistedPauseState,
+    RuntimeState,
     StorageSchema,
 } from '$lib/types';
-import { getCurrentPeriodDate, getEffectiveLimit, getEffectiveResetTime } from '$lib/utils';
+import {
+    getCurrentPeriodDate,
+    getDayOfWeekForDate,
+    getEffectiveLimit,
+    getEffectiveResetTime,
+} from '$lib/utils';
 
 // ============================================================
 // Core Storage Access
@@ -30,7 +37,12 @@ import { getCurrentPeriodDate, getEffectiveLimit, getEffectiveResetTime } from '
  */
 export async function loadStorage(): Promise<StorageSchema> {
     try {
-        const result = await browser.storage.local.get(['domains', 'usage', 'settings']);
+        const result = await browser.storage.local.get([
+            'domains',
+            'usage',
+            'settings',
+            'runtimeState',
+        ]);
 
         // Validate and sanitize each field — fall back to defaults if corrupt
         const domains = Array.isArray(result.domains)
@@ -48,7 +60,14 @@ export async function loadStorage(): Promise<StorageSchema> {
                 ? { ...DEFAULT_STORAGE.settings, ...(result.settings as Partial<GlobalSettings>) }
                 : { ...DEFAULT_STORAGE.settings };
 
-        return { domains, usage, settings };
+        const runtimeState =
+            result.runtimeState &&
+            typeof result.runtimeState === 'object' &&
+            !Array.isArray(result.runtimeState)
+                ? (result.runtimeState as RuntimeState)
+                : undefined;
+
+        return { domains, usage, settings, runtimeState };
     } catch (err) {
         console.error('[TimeWarden] Storage load failed, using defaults:', err);
         return {
@@ -70,6 +89,92 @@ export async function saveStorage(data: Partial<StorageSchema>): Promise<void> {
         console.error('[TimeWarden] Storage save failed:', err);
         throw err; // Re-throw so callers can handle if needed
     }
+}
+
+// ============================================================
+// Serialized Storage Mutations (mutex)
+// ============================================================
+
+/**
+ * Module-level promise-chain mutex.
+ *
+ * `browser.storage.local` has no transactions, and the usage array /
+ * runtimeState object are read-modify-written as a whole. Callers are not all
+ * funneled through the timer engine's reevaluation queue, so concurrent
+ * mutations would otherwise clobber each other. Every read-modify-write of
+ * `usage` and `runtimeState` must run through this chain; plain reads do not.
+ *
+ * Never call another mutex-taking function from inside `fn` — that would
+ * deadlock.
+ */
+let storageMutex: Promise<void> = Promise.resolve();
+
+function withStorageMutex<T>(fn: () => Promise<T>): Promise<T> {
+    // Run even if the previous mutation failed, then release the chain.
+    const result = storageMutex.then(fn, fn);
+    storageMutex = result.then(
+        () => undefined,
+        () => undefined,
+    );
+    return result;
+}
+
+// ============================================================
+// Runtime State (survives event-page restarts)
+// ============================================================
+
+/**
+ * Read the persisted runtime state. Plain read — no mutex needed.
+ * Returns an empty object when the key is missing or corrupt.
+ */
+export async function getRuntimeState(): Promise<RuntimeState> {
+    try {
+        const result = await browser.storage.local.get(['runtimeState']);
+        const raw = result.runtimeState;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+        return raw as RuntimeState;
+    } catch (err) {
+        console.error('[TimeWarden] Runtime state load failed:', err);
+        return {};
+    }
+}
+
+/**
+ * Persist (or clear, when `state` is null) a domain's pause bookkeeping.
+ */
+export function setPersistedPauseState(
+    domain: string,
+    state: PersistedPauseState | null,
+): Promise<void> {
+    return withStorageMutex(async () => {
+        const runtime = await getRuntimeState();
+        const pauses = { ...(runtime.pauses ?? {}) };
+        if (state) {
+            pauses[domain] = state;
+        } else {
+            delete pauses[domain];
+        }
+        await saveStorage({ runtimeState: { ...runtime, pauses } });
+    });
+}
+
+/**
+ * Persist (or clear, when `grace` is null) a domain's grace-period state.
+ */
+export function setPersistedGraceEnd(
+    domain: string,
+    grace: PersistedGraceState | null,
+): Promise<void> {
+    return withStorageMutex(async () => {
+        const runtime = await getRuntimeState();
+        const entries = { ...(runtime.grace ?? {}) };
+        if (grace) {
+            entries[domain] = grace;
+        } else {
+            delete entries[domain];
+        }
+        await saveStorage({ runtimeState: { ...runtime, grace: entries } });
+    });
 }
 
 // ============================================================
@@ -155,7 +260,15 @@ export async function getDomainUsage(domain: string, date: string): Promise<Doma
  * On first visit of a period, snapshots the effective limit and reset time
  * as immutable values for this period.
  */
-export async function getOrCreateDomainUsage(
+export function getOrCreateDomainUsage(
+    config: DomainConfig,
+    globalSettings: GlobalSettings,
+): Promise<{ usage: DomainUsage; date: string; isNew: boolean }> {
+    return withStorageMutex(() => getOrCreateDomainUsageImpl(config, globalSettings));
+}
+
+/** Actual get-or-create logic. Must run while holding the storage mutex. */
+async function getOrCreateDomainUsageImpl(
     config: DomainConfig,
     globalSettings: GlobalSettings,
 ): Promise<{ usage: DomainUsage; date: string; isNew: boolean }> {
@@ -185,8 +298,11 @@ export async function getOrCreateDomainUsage(
     let isNew = false;
 
     if (!domainUsage) {
-        // Snapshot the effective limit and reset time for this period
-        const day = String(new Date().getDay()) as DayOfWeek;
+        // Snapshot the effective limit and reset time for this period.
+        // The weekday must come from the PERIOD date, not "today": before a
+        // custom reset time the period date is yesterday, and per-day
+        // overrides apply to that day.
+        const day = getDayOfWeekForDate(date);
         const effectiveLimit = getEffectiveLimit(config, day);
         const effectiveResetTime = getEffectiveResetTime(config, day, globalSettings.resetTime);
 
@@ -218,7 +334,16 @@ export async function getOrCreateDomainUsage(
  * Update a domain's usage data within its current period.
  * The updater function receives the current usage and returns the modified version.
  */
-export async function updateDomainUsage(
+export function updateDomainUsage(
+    domain: string,
+    date: string,
+    updater: (usage: DomainUsage) => DomainUsage,
+): Promise<void> {
+    return withStorageMutex(() => updateDomainUsageImpl(domain, date, updater));
+}
+
+/** Actual update logic. Must run while holding the storage mutex. */
+async function updateDomainUsageImpl(
     domain: string,
     date: string,
     updater: (usage: DomainUsage) => DomainUsage,

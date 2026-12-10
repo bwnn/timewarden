@@ -105,6 +105,29 @@ export function getTodayDate(): string {
 }
 
 /**
+ * Get the day of week a "YYYY-MM-DD" date falls on.
+ *
+ * The date is parsed as a LOCAL calendar date (not UTC), so the result is
+ * stable regardless of the machine's timezone offset. Used to resolve the
+ * effective limit/reset time of a usage period from its date string rather
+ * than from "today", which differs when a custom reset time pushes the
+ * current period into yesterday.
+ *
+ * Falls back to today's weekday for malformed input.
+ */
+export function getDayOfWeekForDate(date: string): DayOfWeek {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    if (match) {
+        const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+        // Reject rolled-over dates such as 2026-02-31
+        if (formatDate(parsed) === date) {
+            return String(parsed.getDay()) as DayOfWeek;
+        }
+    }
+    return String(new Date().getDay()) as DayOfWeek;
+}
+
+/**
  * Parse a "HH:MM" time string into hours and minutes.
  * Returns null if the format is invalid.
  */

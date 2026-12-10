@@ -8,6 +8,7 @@ import {
     formatTimeRemaining,
     getCurrentPeriodDate,
     getDayName,
+    getDayOfWeekForDate,
     getDayShortName,
     getEffectiveLimit,
     getEffectiveResetTime,
@@ -197,16 +198,42 @@ describe('getCurrentPeriodDate', () => {
     });
 
     it('resolves the reset time using the weekday of "now"', () => {
-        // NOTE: possible bug: the override for today's weekday decides the
-        // period, not the weekday of the day being resolved.
+        // The override for today's weekday decides whether today's period has
+        // started. That is correct: per-day reset times are boundaries, so the
+        // period active at 09:00 on Sunday is the one that started on Saturday.
         const config = makeConfig({
             resetTime: '05:00',
             dayOverrides: { [SUNDAY]: { resetTime: '10:00' } },
         });
         // 2026-01-18 is a Sunday; 09:00 is before the Sunday override.
-        expect(getCurrentPeriodDate(config, '00:00', new Date(2026, 0, 18, 9, 0))).toBe(
-            '2026-01-17',
-        );
+        const periodDate = getCurrentPeriodDate(config, '00:00', new Date(2026, 0, 18, 9, 0));
+        expect(periodDate).toBe('2026-01-17');
+
+        // Per-day limit/reset snapshots must use the weekday of the PERIOD
+        // date (Saturday), not of "now" (Sunday) — see getOrCreateDomainUsage.
+        expect(getDayOfWeekForDate(periodDate)).toBe('6');
+    });
+});
+
+describe('getDayOfWeekForDate', () => {
+    it('parses YYYY-MM-DD as a local calendar date', () => {
+        expect(getDayOfWeekForDate('2026-01-18')).toBe('0'); // Sunday
+        expect(getDayOfWeekForDate('2026-01-17')).toBe('6'); // Saturday
+        expect(getDayOfWeekForDate('2026-01-19')).toBe('1'); // Monday
+        expect(getDayOfWeekForDate('2026-12-31')).toBe('4'); // Thursday
+    });
+
+    it('is unaffected by the current timezone offset', () => {
+        // vitest.setup pins TZ to America/New_York; midnight UTC on the 18th is
+        // still the 17th locally, so parsing must not go through UTC.
+        expect(getDayOfWeekForDate('2026-01-18')).toBe('0');
+    });
+
+    it('rejects malformed or rolled-over dates and falls back to today', () => {
+        const today = String(new Date().getDay());
+        expect(getDayOfWeekForDate('not-a-date')).toBe(today);
+        expect(getDayOfWeekForDate('2026-02-31')).toBe(today);
+        expect(getDayOfWeekForDate('2026-1-5')).toBe(today);
     });
 });
 
