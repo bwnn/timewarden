@@ -61,7 +61,7 @@ function getTimeColor(s: StatusResponse): string {
       {@const badge = getStatusBadge(s)}
       <div class="flex items-center justify-between py-1.5 px-1 rounded hover:bg-gray-50 dark:hover:bg-gray-800" role="listitem">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="text-sm text-gray-900 dark:text-gray-100 truncate">{s.domain}</span>
+          <span class="text-sm font-mono text-gray-900 dark:text-gray-100 truncate">{s.domain}</span>
           <span class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded {badge.colorClass}">
             {badge.text}
           </span>

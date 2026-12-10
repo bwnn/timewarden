@@ -5,7 +5,7 @@ import {
     MAX_LIMIT_SECONDS,
     MIN_LIMIT_SECONDS,
 } from '$lib/constants';
-import { isValidDomain, normalizeDomain } from '$lib/domain-matcher';
+import { isValidRulePattern, normalizeRuleInput, parseRulePattern } from '$lib/domain-matcher';
 import type { DayOfWeek, DayOverride, DomainConfig, NotificationRule } from '$lib/types';
 import { formatLimitSeconds } from '$lib/utils';
 import DayOverrideGrid from './DayOverrideGrid.svelte';
@@ -90,18 +90,24 @@ let isDirty = $derived(
         : false,
 );
 
-// Domain hint (add mode)
+// Site hint (add mode)
 let domainHint = $derived.by(() => {
     if (mode !== 'add') return '';
     const trimmed = domainInput.trim();
     if (!trimmed) return '';
-    const { hasWww, domain } = normalizeDomain(trimmed);
-    if (!isValidDomain(domain)) return '';
-    if (hasWww) {
-        const bare = domain.slice(4);
-        return `Will match ${domain} only. Use "${bare}" to match both ${bare} and ${domain}.`;
+    const domain = normalizeRuleInput(trimmed);
+    if (!isValidRulePattern(domain)) return '';
+    const rule = parseRulePattern(domain);
+    if (!rule) return '';
+
+    const pathSuffix = rule.pathPrefix ? `${rule.pathPrefix} and deeper paths` : 'every path';
+    if (rule.wildcard) {
+        return `Will match ${pathSuffix} on ${rule.host} and every subdomain.`;
     }
-    return `Will match both ${domain} and www.${domain}.`;
+    if (rule.host.startsWith('www.')) {
+        return `Will match ${pathSuffix} on ${rule.host} only.`;
+    }
+    return `Will match ${pathSuffix} on both ${rule.host} and www.${rule.host}.`;
 });
 
 // -- Handlers: Field Changes ---------------------------------------
@@ -160,16 +166,16 @@ function handleRevert() {
 async function handleSave() {
     error = '';
 
-    // Validate domain in add mode
+    // Validate site pattern in add mode
     if (mode === 'add') {
         if (!domainInput.trim()) {
-            error = 'Please enter a domain.';
+            error = 'Please enter a site.';
             return;
         }
-        const { domain } = normalizeDomain(domainInput);
-        if (!isValidDomain(domain)) {
+        const domain = normalizeRuleInput(domainInput);
+        if (!isValidRulePattern(domain)) {
             error =
-                'Invalid domain. Enter a hostname like "youtube.com" (no http://, paths, or ports).';
+                'Invalid site pattern. Enter a hostname or path pattern like "youtube.com" or "youtube.com/shorts" (no http://, ports, queries or fragments).';
             return;
         }
         if (existingDomains.includes(domain)) {
@@ -219,31 +225,37 @@ async function handleSave() {
 >
   {#if mode === 'add'}
     <div class="px-6 pt-6 pb-0">
-      <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4">Add New Domain</h3>
+      <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4">Add New Site</h3>
     </div>
   {/if}
 
   <div class="p-6 space-y-6">
-    <!-- Domain Input (add mode only) -->
+    <!-- Site Input (add mode only) -->
     {#if mode === 'add'}
       <div>
         <label for="domain-input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-          Domain
+          Site
         </label>
         <input
           id="domain-input"
           type="text"
           bind:value={domainInput}
-          placeholder="youtube.com"
-          aria-describedby={domainHint ? 'domain-hint' : undefined}
+          placeholder="youtube.com or youtube.com/shorts"
+          aria-describedby={domainHint ? 'site-help site-hint' : 'site-help'}
           aria-invalid={error ? 'true' : undefined}
           onkeydown={(e) => { if (e.key === 'Enter') handleSave(); }}
-          class="block w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
+          class="block w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm font-mono
                  placeholder:text-gray-400 dark:placeholder:text-gray-500
                  focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
         />
+        <p id="site-help" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          Patterns: <code class="font-mono">example.com</code> (site and www),
+          <code class="font-mono">www.example.com</code> (that host only),
+          <code class="font-mono">*.example.com</code> (site and all subdomains),
+          <code class="font-mono">example.com/shorts</code> (that path and deeper).
+        </p>
         {#if domainHint}
-          <p id="domain-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{domainHint}</p>
+          <p id="site-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{domainHint}</p>
         {/if}
       </div>
     {/if}
@@ -492,7 +504,7 @@ async function handleSave() {
       {#if saveStatus === 'saving'}
         Saving...
       {:else if mode === 'add'}
-        Add Domain
+        Add Site
       {:else}
         Save Changes
       {/if}

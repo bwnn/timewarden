@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { domainForAlarm, notifyRuleAlarmName, parseNotifyRuleAlarmName } from './alarm-names';
+
+describe('parseNotifyRuleAlarmName', () => {
+    it('round-trips a simple rule ID and pattern', () => {
+        const name = notifyRuleAlarmName('default-10pct', 'youtube.com');
+        expect(name).toBe('notify-rule-default-10pct::youtube.com');
+        expect(parseNotifyRuleAlarmName(name)).toEqual({
+            ruleId: 'default-10pct',
+            domain: 'youtube.com',
+        });
+    });
+
+    it('handles patterns containing "/" and "*"', () => {
+        for (const domain of ['youtube.com/shorts', '*.example.com', '*.example.com/r/funny']) {
+            const name = notifyRuleAlarmName('rule-1', domain);
+            expect(parseNotifyRuleAlarmName(name)).toEqual({ ruleId: 'rule-1', domain });
+        }
+    });
+
+    it('splits on the first "::" only', () => {
+        expect(parseNotifyRuleAlarmName('notify-rule-a::b::example.com/shorts')).toEqual({
+            ruleId: 'a',
+            domain: 'b::example.com/shorts',
+        });
+    });
+
+    it('returns null for unrelated or malformed names', () => {
+        expect(parseNotifyRuleAlarmName('limit-example.com')).toBeNull();
+        expect(parseNotifyRuleAlarmName('notify-rule-rule-1')).toBeNull();
+        expect(parseNotifyRuleAlarmName('notify-rule-::example.com')).toBeNull();
+        expect(parseNotifyRuleAlarmName('notify-rule-rule-1::')).toBeNull();
+    });
+});
+
+describe('domainForAlarm', () => {
+    it('extracts patterns from reset and limit alarms', () => {
+        expect(domainForAlarm('reset-youtube.com/shorts')).toBe('youtube.com/shorts');
+        expect(domainForAlarm('limit-*.example.com')).toBe('*.example.com');
+    });
+
+    it('extracts the pattern from notification rule alarms', () => {
+        expect(domainForAlarm('notify-rule-default-10pct::example.com/shorts')).toBe(
+            'example.com/shorts',
+        );
+    });
+
+    it('returns null for unrelated alarms', () => {
+        expect(domainForAlarm('badge-refresh')).toBeNull();
+        expect(domainForAlarm('pause-end-example.com')).toBeNull();
+        expect(domainForAlarm('grace-end-example.com')).toBeNull();
+    });
+});

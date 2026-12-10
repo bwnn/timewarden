@@ -18,7 +18,7 @@
  * - Blocking is persisted via `DomainUsage.blocked` in storage (survives restarts).
  */
 
-import { matchDomain } from '$lib/domain-matcher';
+import { findBlockingRule, matchingRules } from '$lib/domain-matcher';
 import type { PersistedGraceState } from '$lib/types';
 import { getCurrentPeriodDate } from '$lib/utils';
 import { notifyGracePeriodStarting } from './notification-manager';
@@ -26,8 +26,8 @@ import { normalizePersistedGrace, shouldRedirectForGrace } from './runtime-state
 import {
     getBlockedDomains,
     getDomainConfig,
+    getDomainUsage,
     getGlobalSettings,
-    getOrCreateDomainUsage,
     getRuntimeState,
     setPersistedGraceEnd,
     updateDomainUsage,
@@ -53,8 +53,8 @@ const GRACE_ALARM_PREFIX = 'grace-end-';
 // Blocked Page URL
 // ============================================================
 
-function getBlockedPageUrl(domain: string): string {
-    return browser.runtime.getURL(`blocked.html?domain=${encodeURIComponent(domain)}`);
+function getBlockedPageUrl(rule: string): string {
+    return browser.runtime.getURL(`blocked.html?domain=${encodeURIComponent(rule)}`);
 }
 
 // ============================================================
@@ -251,24 +251,39 @@ export async function blockDomain(domain: string, periodDate?: string): Promise<
 }
 
 /**
- * Redirect all open tabs of a domain to the blocked page.
+ * Redirect every open tab whose URL matches a newly blocked rule to the
+ * blocked page for that rule.
+ *
+ * Matching by URL (not just by the tab -> rule map) is required because a tab
+ * on a more specific rule (e.g. `youtube.com/shorts`) is still blocked when a
+ * broader rule (`youtube.com`) becomes blocked.
  */
-async function redirectDomainTabs(domain: string): Promise<void> {
-    const blockedUrl = getBlockedPageUrl(domain);
-    const tabIds: number[] = [];
+async function redirectDomainTabs(rule: string): Promise<void> {
+    const blockedUrl = getBlockedPageUrl(rule);
+    const tabIds = new Set<number>();
 
-    // Collect tab IDs from the tracking map
-    const tracking = activeTracking.get(domain);
-    if (tracking) {
-        for (const [tabId] of tracking.tabs) {
-            tabIds.push(tabId);
+    // Tabs matching the rule by URL, including tabs tracked under a more
+    // specific rule.
+    const seenTabs = new Set<number>();
+    const allTabs = await browser.tabs.query({});
+    for (const tab of allTabs) {
+        if (tab.id == null || !tab.url) continue;
+        seenTabs.add(tab.id);
+        if (matchingRules(tab.url, [rule]).length > 0) {
+            tabIds.add(tab.id);
         }
     }
 
-    // Also check tabDomainMap for any tabs not in activeTracking
-    for (const [tabId, tabDomain] of tabDomainMap) {
-        if (tabDomain === domain && !tabIds.includes(tabId)) {
-            tabIds.push(tabId);
+    // Fall back to the in-memory maps for tabs the query did not return.
+    const tracking = activeTracking.get(rule);
+    if (tracking) {
+        for (const [tabId] of tracking.tabs) {
+            if (!seenTabs.has(tabId)) tabIds.add(tabId);
+        }
+    }
+    for (const [tabId, tabRule] of tabDomainMap) {
+        if (tabRule === rule && !seenTabs.has(tabId)) {
+            tabIds.add(tabId);
         }
     }
 
@@ -304,24 +319,29 @@ export async function checkNavigationBlock(_tabId: number, url: string): Promise
     }
 
     const trackedDomains = getCachedTrackedDomains();
-    const domain = matchDomain(url, trackedDomains);
-    if (!domain) return null;
-
-    // Check if domain is in grace period — allow navigation during grace
-    if (isDomainInGracePeriod(domain)) return null;
-
-    // Check if domain is blocked
-    const config = await getDomainConfig(domain);
-    if (!config?.enabled) return null;
+    const matches = matchingRules(url, trackedDomains);
+    if (matches.length === 0) return null;
 
     const settings = await getGlobalSettings();
-    const { usage } = await getOrCreateDomainUsage(config, settings);
 
-    if (usage.blocked) {
-        return getBlockedPageUrl(domain);
+    // Resolve each matching rule's blocked state. A rule in its own grace
+    // period is not blocked, but it does not shield the URL from another
+    // matching rule that is blocked.
+    const blockedByRule = new Map<string, boolean>();
+    for (const rule of matches) {
+        const config = await getDomainConfig(rule);
+        if (!config?.enabled || isDomainInGracePeriod(rule)) {
+            blockedByRule.set(rule, false);
+            continue;
+        }
+
+        const date = getCurrentPeriodDate(config, settings.resetTime);
+        const usage = await getDomainUsage(rule, date);
+        blockedByRule.set(rule, usage?.blocked ?? false);
     }
 
-    return null;
+    const blockingRule = findBlockingRule(url, matches, (rule) => blockedByRule.get(rule) === true);
+    return blockingRule ? getBlockedPageUrl(blockingRule) : null;
 }
 
 /**
@@ -376,12 +396,14 @@ export async function enforceExistingBlocks(): Promise<void> {
             continue;
         }
 
-        const domain = matchDomain(tab.url, blockedDomains);
-        if (domain) {
-            const blockedUrl = getBlockedPageUrl(domain);
+        // Any matching blocked rule blocks the URL; use the most specific one
+        // as the blocked page's rule.
+        const blockingRule = findBlockingRule(tab.url, blockedDomains, () => true);
+        if (blockingRule) {
+            const blockedUrl = getBlockedPageUrl(blockingRule);
             try {
                 await browser.tabs.update(tab.id, { url: blockedUrl });
-                console.log(`[TimeWarden] Redirected tab ${tab.id} (${domain}) on startup`);
+                console.log(`[TimeWarden] Redirected tab ${tab.id} (${blockingRule}) on startup`);
             } catch (err) {
                 console.warn(`[TimeWarden] Failed to redirect tab ${tab.id} on startup:`, err);
             }

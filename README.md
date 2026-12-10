@@ -13,7 +13,7 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 **Core principles:**
 
 - **No cheating** -- limits cannot be extended or bypassed once a tracking period has started
-- **Exact domain matching** -- `youtube.com` does not match `music.youtube.com`
+- **Site rules** -- exact hosts, `www` variants, wildcard subdomains and path prefixes; `youtube.com` does not match `music.youtube.com` unless a rule says so
 - **Multi-tab awareness** -- multiple tabs of the same domain do not drain time faster
 - **Active engagement only** -- only focused tabs (and audible background media) count toward limits
 - **Zero runtime dependencies** -- everything compiles away at build time
@@ -21,6 +21,7 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 ## Features
 
 - **Per-domain daily time limits** with second-level precision
+- **Site rules** -- limit a whole site, a `www` host only, every subdomain, or a URL path prefix (see below)
 - **Day-of-week overrides** -- set different limits for weekdays vs. weekends (or any individual day)
 - **Configurable reset times** -- choose when each domain's daily counter resets
 - **Pause functionality** -- pause tracking with a configurable daily pause allowance
@@ -40,6 +41,38 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
   - Behavioral insights
 - **Dark mode** -- light, dark, or system-preference with class-based toggling
 - **Keyboard accessibility** -- focus-visible styles, ARIA roles, reduced-motion support
+
+### Site rules
+
+A tracked site is a rule pattern, not just a hostname. Patterns are lowercase
+and may take four forms:
+
+| Pattern | Matches |
+|---|---|
+| `example.com` | `example.com` and `www.example.com` |
+| `www.example.com` | only `www.example.com` |
+| `*.example.com` | `example.com` and every subdomain at any depth |
+| `example.com/shorts` | the host as above, but only when the path is `/shorts` or starts with `/shorts/` |
+
+Path matching is on segment boundaries, so `/shortsfoo` does not match
+`example.com/shorts`. Multi-segment prefixes such as `/r/funny` are allowed, and
+the host and path forms combine (`*.example.com/path`). Ports, queries,
+fragments, other wildcards and IPv6 are not supported. IPv4 hosts and
+`localhost` are allowed as plain hosts.
+
+Two semantics rules apply:
+
+1. **Tracking** -- a tab's time counts toward exactly ONE rule: the most
+   specific matching enabled rule. Longer path prefixes win first, then an
+   exact host (or its `www` variant) over a wildcard, then the longer host,
+   then lexical order as a deterministic tie-break. A single-page site can move
+   between rules without a reload (for example `youtube.com` to
+   `youtube.com/shorts` via `pushState`).
+2. **Blocking** -- a URL is blocked if ANY matching enabled rule is blocked.
+   When `youtube.com` is blocked, `youtube.com/shorts` is blocked too; when
+   only `youtube.com/shorts` is blocked, `youtube.com/watch` stays allowed.
+   Grace periods work the same way: a URL in its own rule's grace period is
+   still blocked if another matching rule is blocked.
 
 ## Tech Stack
 
@@ -121,7 +154,7 @@ timewarden/
     │   ├── types.ts           # All shared TypeScript interfaces
     │   ├── constants.ts       # Defaults, limits, alarm prefixes
     │   ├── utils.ts           # Time formatting, date helpers
-    │   ├── domain-matcher.ts  # Exact hostname matching
+    │   ├── domain-matcher.ts  # Site rule patterns and most-specific matching
     │   ├── messaging.ts       # Typed message helpers
     │   └── theme.ts           # Dark mode management
     ├── background/

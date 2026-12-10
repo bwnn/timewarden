@@ -34,7 +34,7 @@ let { config, isSelected, ontoggle, onselect, ondelete }: Props = $props();
       <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
     </svg>
     <span class="flex flex-col min-w-0">
-      <span class="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{config.domain}</span>
+      <span class="text-sm font-medium font-mono text-gray-900 dark:text-gray-100 truncate">{config.domain}</span>
       <span class="text-xs text-gray-500 dark:text-gray-400">
         {formatLimitSeconds(config.dailyLimitSeconds)}/day
         {#if !config.enabled}

@@ -14,8 +14,9 @@
  * handlers, and dispatches alarms.
  */
 
+import { domainForAlarm } from '$lib/alarm-names';
 import { type BackupFile, buildBackup, mergeImportedUsage, parseBackup } from '$lib/backup';
-import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
+import { ALARM_PREFIX } from '$lib/constants';
 import type { BlockedStatusResponse, DomainConfig, GlobalSettings, Message } from '$lib/types';
 
 /** Alarm name for periodic badge text refresh */
@@ -283,25 +284,6 @@ function computeCurrentPeriodDates(
         dates[config.domain] = getCurrentPeriodDate(config, settings.resetTime);
     }
     return dates;
-}
-
-/**
- * Domain encoded in an alarm name, for alarm types that must not outlive
- * their domain. Returns null for unrelated alarms (badge refresh, pause, grace).
- */
-function domainForAlarm(alarmName: string): string | null {
-    if (alarmName.startsWith(ALARM_PREFIX.RESET)) {
-        return alarmName.slice(ALARM_PREFIX.RESET.length);
-    }
-    if (alarmName.startsWith(ALARM_PREFIX.LIMIT_REACHED)) {
-        return alarmName.slice(ALARM_PREFIX.LIMIT_REACHED.length);
-    }
-    if (alarmName.startsWith(ALARM_PREFIX.NOTIFY_RULE)) {
-        const separator = alarmName.indexOf(ALARM_RULE_SEPARATOR);
-        if (separator < 0) return null;
-        return alarmName.slice(separator + ALARM_RULE_SEPARATOR.length);
-    }
-    return null;
 }
 
 /**

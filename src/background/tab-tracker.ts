@@ -12,7 +12,7 @@
  */
 
 import { IDLE_THRESHOLD_SECONDS } from '$lib/constants';
-import { matchDomain } from '$lib/domain-matcher';
+import { matchRule } from '$lib/domain-matcher';
 import type { DomainTracking, TabState } from '$lib/types';
 import { getTrackedDomains } from './storage-manager';
 
@@ -23,7 +23,7 @@ import { getTrackedDomains } from './storage-manager';
 /** In-memory tracking state for all domains with open tabs */
 export const activeTracking = new Map<string, DomainTracking>();
 
-/** Maps tabId -> domain hostname for quick reverse lookup */
+/** Maps tabId -> most specific matching site rule pattern */
 export const tabDomainMap = new Map<number, string>();
 
 /** ID of the currently focused browser window */
@@ -39,7 +39,7 @@ export let isSystemIdle: boolean = false;
 // Internal State
 // ============================================================
 
-/** Cached list of tracked (enabled) domain hostnames */
+/** Cached list of tracked (enabled) site rule patterns */
 let trackedDomainsList: string[] = [];
 
 /** Callbacks provided at init time */
@@ -157,13 +157,16 @@ async function handleTabUpdated(
 ): Promise<void> {
     let stateChanged = false;
 
-    // Handle URL change — potential domain switch
+    // Handle URL change — potential rule switch. Firefox reports SPA
+    // history.pushState/replaceState navigations through tabs.onUpdated with
+    // changeInfo.url, so re-matching here moves a tab between path rules
+    // (e.g. youtube.com -> youtube.com/shorts) without a reload.
     if (typeof changeInfo.url === 'string') {
         const oldDomain = tabDomainMap.get(tabId) ?? null;
-        const newDomain = matchDomain(changeInfo.url, trackedDomainsList);
+        const newDomain = matchRule(changeInfo.url, trackedDomainsList);
 
         if (oldDomain !== newDomain) {
-            // Domain changed — unregister old, register new
+            // Rule changed — unregister old, register new
             if (oldDomain) {
                 unregisterTab(tabId);
             }
@@ -278,7 +281,7 @@ export async function recoverTabState(countVisits = false): Promise<void> {
     const visitedDomains = new Set<string>();
     for (const tab of allTabs) {
         if (!tab.id || !tab.url) continue;
-        const domain = matchDomain(tab.url, trackedDomainsList);
+        const domain = matchRule(tab.url, trackedDomainsList);
         if (domain) {
             registerTab(tab.id, domain, tab.audible ?? false);
             // On startup recovery, count one visit per domain (not per tab) to avoid

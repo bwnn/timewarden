@@ -14,6 +14,7 @@
  * directly — index.ts wires the callbacks.
  */
 
+import { notifyRuleAlarmName, parseNotifyRuleAlarmName } from '$lib/alarm-names';
 import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
 import type { NotificationRule, PersistedPauseState, StatusResponse } from '$lib/types';
 import {
@@ -367,10 +368,9 @@ async function scheduleTrackingAlarms(
 
         if (currentTimeSpent < thresholdSeconds) {
             const delaySeconds = thresholdSeconds - currentTimeSpent;
-            browser.alarms.create(
-                `${ALARM_PREFIX.NOTIFY_RULE}${rule.id}${ALARM_RULE_SEPARATOR}${domain}`,
-                { when: now + delaySeconds * 1000 },
-            );
+            browser.alarms.create(notifyRuleAlarmName(rule.id, domain), {
+                when: now + delaySeconds * 1000,
+            });
         }
     }
 
@@ -443,29 +443,11 @@ export async function rescheduleTrackingAlarms(domain: string): Promise<void> {
 // ============================================================
 
 /**
- * Parse a notification rule alarm name into its ruleId and domain components.
- * Format: "notify-rule-{ruleId}::{domain}"
- */
-function parseNotifyAlarmName(alarmName: string): { ruleId: string; domain: string } | null {
-    if (!alarmName.startsWith(ALARM_PREFIX.NOTIFY_RULE)) return null;
-
-    const suffix = alarmName.slice(ALARM_PREFIX.NOTIFY_RULE.length);
-    const separatorIndex = suffix.indexOf(ALARM_RULE_SEPARATOR);
-    if (separatorIndex < 0) return null;
-
-    const ruleId = suffix.slice(0, separatorIndex);
-    const domain = suffix.slice(separatorIndex + ALARM_RULE_SEPARATOR.length);
-
-    if (!ruleId || !domain) return null;
-    return { ruleId, domain };
-}
-
-/**
  * Handle a notification rule alarm.
  * Dispatches browser notification and marks it as fired in storage.
  */
 export async function handleNotificationAlarm(alarmName: string): Promise<void> {
-    const parsed = parseNotifyAlarmName(alarmName);
+    const parsed = parseNotifyRuleAlarmName(alarmName);
     if (!parsed) return;
 
     const { ruleId, domain } = parsed;

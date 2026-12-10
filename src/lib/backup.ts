@@ -9,7 +9,7 @@
  */
 
 import { MAX_LIMIT_SECONDS, MAX_USAGE_DAYS } from './constants';
-import { isValidDomain } from './domain-matcher';
+import { isValidRulePattern } from './domain-matcher';
 import { CURRENT_SCHEMA_VERSION, migrateData } from './migrations';
 import type {
     DailyUsage,
@@ -199,8 +199,8 @@ function validateDomain(value: unknown, index: number, seen: Set<string>): Domai
     if (typeof domain !== 'string') {
         throw new Error(`${label}: missing domain name.`);
     }
-    if (!isValidDomain(domain)) {
-        throw new Error(`${label} ("${domain}"): not a valid domain name.`);
+    if (!isValidRulePattern(domain)) {
+        throw new Error(`${label} ("${domain}"): not a valid site pattern.`);
     }
 
     const itemLabel = `${label} ("${domain}")`;
@@ -442,8 +442,8 @@ function validateDomainUsage(value: unknown, dayLabel: string, index: number): D
     }
 
     const domain = value.domain;
-    if (typeof domain !== 'string' || !isValidDomain(domain)) {
-        throw new Error(`${label}: not a valid domain name.`);
+    if (typeof domain !== 'string' || !isValidRulePattern(domain)) {
+        throw new Error(`${label}: not a valid site pattern.`);
     }
 
     const itemLabel = `${dayLabel}: domain #${index + 1} ("${domain}")`;

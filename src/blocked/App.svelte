@@ -127,7 +127,7 @@ function openDashboard(): void {
         </div>
         <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Time's Up</h1>
         <p class="text-gray-500 dark:text-gray-400 text-lg">
-          <span class="font-medium text-gray-700 dark:text-gray-300">{domain}</span> is done for today
+          <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{domain}</span> is done for today
         </p>
       </div>
 
