@@ -25,6 +25,7 @@
         "format": "biome format --write",
         "test": "vitest run",
         "test:watch": "vitest",
+        "bench": "vitest bench --run",
         "check": "biome check && tsc --noEmit && svelte-check && vitest run",
         "fix": "biome check --write",
         "bundle:firefox": "pnpm run build && web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest"
