@@ -96,50 +96,65 @@ let timerTextClass = $derived(
 </script>
 
 <div class="space-y-3" role="region" aria-label="Current domain status for {status.domain}">
-  <!-- Domain name + tracking indicator -->
-  <div class="flex items-center justify-between">
-    <span class="text-sm font-medium font-mono text-gray-900 dark:text-gray-100 truncate">{status.domain}</span>
-    <span class="text-xs font-medium {trackingColorClass}" aria-live="polite">{trackingLabel}</span>
-  </div>
-
-  <!-- Time remaining (large) — with accent styling for pause/grace -->
-  <div class="text-center rounded-lg p-2 transition-all {timerAccentClass}">
-    <div class="text-3xl font-bold tabular-nums {timerTextClass}" aria-live="polite" aria-atomic="true">
-      {formatTimePrecise(displayTime)}
+    <!-- Domain name + tracking indicator -->
+    <div class="flex items-center justify-between">
+        <span class="text-sm font-medium font-mono text-gray-900 dark:text-gray-100 truncate"
+            >{status.domain}</span
+        >
+        <span class="text-xs font-medium {trackingColorClass}" aria-live="polite"
+            >{trackingLabel}</span
+        >
     </div>
-    <div class="text-xs mt-0.5 {status.isInGracePeriod ? 'text-red-600 dark:text-red-400 font-medium' : status.isPaused ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400'}">
-      {displayLabel}
+
+    <!-- Time remaining (large) — with accent styling for pause/grace -->
+    <div class="text-center rounded-lg p-2 transition-all {timerAccentClass}">
+        <div
+            class="text-3xl font-bold tabular-nums {timerTextClass}"
+            aria-live="polite"
+            aria-atomic="true"
+        >
+            {formatTimePrecise(displayTime)}
+        </div>
+        <div
+            class="text-xs mt-0.5 {status.isInGracePeriod
+                ? 'text-red-600 dark:text-red-400 font-medium'
+                : status.isPaused
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-gray-500 dark:text-gray-400'}"
+        >
+            {displayLabel}
+        </div>
+        {#if status.isPaused && !status.isInGracePeriod}
+            <!-- Show daily remaining as secondary info while paused -->
+            <div class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                Daily: {formatTimeRemaining(status.timeRemainingSeconds)} remaining
+            </div>
+        {/if}
     </div>
-    {#if status.isPaused && !status.isInGracePeriod}
-      <!-- Show daily remaining as secondary info while paused -->
-      <div class="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
-        Daily: {formatTimeRemaining(status.timeRemainingSeconds)} remaining
-      </div>
-    {/if}
-  </div>
 
-  <!-- Progress bar -->
-  {#if status.isInGracePeriod}
-    <!-- Grace period: no progress bar (or could show grace countdown bar) -->
-  {:else}
-    <ProgressBar timeSpentSeconds={effectiveSpentSeconds} limitSeconds={effectiveLimitSeconds} />
-  {/if}
-
-  <!-- Stats row + pause button -->
-  <div class="flex items-center justify-between">
-    <span class="text-xs text-gray-500 dark:text-gray-400">
-      Visits: {status.visitCount}
-    </span>
-    {#if !status.isInGracePeriod}
-      <PauseButton
-        isPaused={status.isPaused}
-        pauseRemainingSeconds={status.pauseRemainingSeconds}
-        pauseDelaySeconds={status.pauseDelaySeconds}
-        pausesUsed={status.pausesUsed}
-        maxPauses={status.maxPauses}
-        disabled={status.isBlocked}
-        {onpause}
-      />
+    <!-- Progress bar -->
+    {#if status.isInGracePeriod}
+        <!-- Grace period: no progress bar (or could show grace countdown bar) -->
+    {:else}
+        <ProgressBar
+            timeSpentSeconds={effectiveSpentSeconds}
+            limitSeconds={effectiveLimitSeconds}
+        />
     {/if}
-  </div>
+
+    <!-- Stats row + pause button -->
+    <div class="flex items-center justify-between">
+        <span class="text-xs text-gray-500 dark:text-gray-400"> Visits: {status.visitCount} </span>
+        {#if !status.isInGracePeriod}
+            <PauseButton
+                isPaused={status.isPaused}
+                pauseRemainingSeconds={status.pauseRemainingSeconds}
+                pauseDelaySeconds={status.pauseDelaySeconds}
+                pausesUsed={status.pausesUsed}
+                maxPauses={status.maxPauses}
+                disabled={status.isBlocked}
+                {onpause}
+            />
+        {/if}
+    </div>
 </div>

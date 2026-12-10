@@ -56,27 +56,36 @@ function getTimeColor(s: StatusResponse): string {
 </script>
 
 {#if otherDomains.length > 0}
-  <div class="space-y-0.5" role="list" aria-label="Tracked domains">
-    <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider px-1 mb-1">
-      Tracked domains
-    </div>
-    {#each otherDomains as s (s.domain)}
-      {@const badge = getStatusBadge(s)}
-      <div class="flex items-center justify-between py-1.5 px-1 rounded hover:bg-gray-50 dark:hover:bg-gray-800" role="listitem">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-sm font-mono text-gray-900 dark:text-gray-100 truncate">{s.domain}</span>
-          <span class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded {badge.colorClass}">
-            {badge.text}
-          </span>
+    <div class="space-y-0.5" role="list" aria-label="Tracked domains">
+        <div
+            class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider px-1 mb-1"
+        >
+            Tracked domains
         </div>
-        <span class="shrink-0 text-sm font-medium tabular-nums {getTimeColor(s)}">
-          {#if s.isBlocked}
-            --
-          {:else}
-            {formatTimeRemaining(s.effectiveRemainingSeconds)}
-          {/if}
-        </span>
-      </div>
-    {/each}
-  </div>
+        {#each otherDomains as s (s.domain)}
+            {@const badge = getStatusBadge(s)}
+            <div
+                class="flex items-center justify-between py-1.5 px-1 rounded hover:bg-gray-50 dark:hover:bg-gray-800"
+                role="listitem"
+            >
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-sm font-mono text-gray-900 dark:text-gray-100 truncate"
+                        >{s.domain}</span
+                    >
+                    <span
+                        class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded {badge.colorClass}"
+                    >
+                        {badge.text}
+                    </span>
+                </div>
+                <span class="shrink-0 text-sm font-medium tabular-nums {getTimeColor(s)}">
+                    {#if s.isBlocked}
+                        --
+                    {:else}
+                        {formatTimeRemaining(s.effectiveRemainingSeconds)}
+                    {/if}
+                </span>
+            </div>
+        {/each}
+    </div>
 {/if}

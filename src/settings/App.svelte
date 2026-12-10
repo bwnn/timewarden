@@ -251,130 +251,150 @@ async function handleRemoveGroup(id: string) {
 </script>
 
 <div class="min-h-screen bg-gray-50 dark:bg-gray-900">
-  <div class="max-w-2xl mx-auto px-4 py-8">
-    <!-- Header -->
-    <header class="mb-8">
-      <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">TimeWarden Settings</h1>
-      <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">Configure time limits for websites</p>
-    </header>
+    <div class="max-w-2xl mx-auto px-4 py-8">
+        <!-- Header -->
+        <header class="mb-8">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">TimeWarden Settings</h1>
+            <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                Configure time limits for websites
+            </p>
+        </header>
 
-    {#if loading}
-      <div class="text-center py-12" role="status" aria-label="Loading">
-        <p class="text-gray-500 dark:text-gray-400">Loading settings...</p>
-      </div>
-    {:else if loadError}
-      <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4" role="alert">
-        <p class="text-sm text-red-700 dark:text-red-400">{loadError}</p>
-        <button
-          type="button"
-          onclick={loadData}
-          class="mt-2 text-sm text-red-600 dark:text-red-400 underline hover:text-red-800 dark:hover:text-red-300"
-        >
-          Try again
-        </button>
-      </div>
-    {:else}
-      <div class="space-y-8">
-        <!-- Global Settings -->
-        <GlobalSettingsComp {settings} onsave={handleSaveGlobalSettings} />
-
-        <!-- Backup & Restore -->
-        <BackupRestore onimported={loadData} />
-
-        <!-- Tracked Domains -->
-        <section aria-label="Tracked Domains">
-          <div class="flex items-center justify-between mb-4">
-            <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Tracked Domains</h2>
-            {#if !showAddForm}
-              <button
-                type="button"
-                onclick={handleShowAdd}
-                class="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400
-                       bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 rounded-md hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
-              >
-                <span class="text-lg leading-none">+</span> Add Domain
-              </button>
-            {/if}
-          </div>
-
-          <!-- Add Domain Form -->
-          {#if showAddForm}
-            <div class="mb-4">
-              <DomainConfigEditor
-                mode="add"
-                {existingDomains}
-                globalResetTime={settings.resetTime}
-                onsave={handleAddDomain}
-                oncancel={() => (showAddForm = false)}
-              />
+        {#if loading}
+            <div class="text-center py-12" role="status" aria-label="Loading">
+                <p class="text-gray-500 dark:text-gray-400">Loading settings...</p>
             </div>
-          {/if}
-
-          <!-- Domain List -->
-          {#if domains.length === 0 && !showAddForm}
-            <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-8 text-center">
-              <p class="text-gray-500 dark:text-gray-400 text-sm">No domains being tracked yet.</p>
-              <p class="text-gray-500 text-xs mt-1">Click "Add Domain" to start tracking a website.</p>
+        {:else if loadError}
+            <div
+                class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
+                role="alert"
+            >
+                <p class="text-sm text-red-700 dark:text-red-400">{loadError}</p>
+                <button
+                    type="button"
+                    onclick={loadData}
+                    class="mt-2 text-sm text-red-600 dark:text-red-400 underline hover:text-red-800 dark:hover:text-red-300"
+                >
+                    Try again
+                </button>
             </div>
-          {:else}
-            <div class="space-y-2" role="list" aria-label="Configured domains">
-              {#each domains as config (config.domain)}
-                <div role="listitem">
-                  <DomainCard
-                    {config}
-                    isSelected={selectedDomain === config.domain}
-                    ontoggle={handleToggleDomain}
-                    onselect={handleSelectDomain}
-                    ondelete={handleInlineDelete}
-                  />
+        {:else}
+            <div class="space-y-8">
+                <!-- Global Settings -->
+                <GlobalSettingsComp {settings} onsave={handleSaveGlobalSettings} />
 
-                  <!-- Inline edit panel -->
-                  {#if selectedDomain === config.domain}
-                    <DomainConfigEditor
-                      mode="edit"
-                      initialConfig={config}
-                      globalResetTime={settings.resetTime}
-                      {lockedDay}
-                      onsave={handleSaveEdit}
-                      oncancel={() => { selectedDomain = null; }}
-                    />
-                  {/if}
-                </div>
-              {/each}
+                <!-- Backup & Restore -->
+                <BackupRestore onimported={loadData} />
+
+                <!-- Tracked Domains -->
+                <section aria-label="Tracked Domains">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
+                            Tracked Domains
+                        </h2>
+                        {#if !showAddForm}
+                            <button
+                                type="button"
+                                onclick={handleShowAdd}
+                                class="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 rounded-md hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
+                            >
+                                <span class="text-lg leading-none">+</span> Add Domain
+                            </button>
+                        {/if}
+                    </div>
+
+                    <!-- Add Domain Form -->
+                    {#if showAddForm}
+                        <div class="mb-4">
+                            <DomainConfigEditor
+                                mode="add"
+                                {existingDomains}
+                                globalResetTime={settings.resetTime}
+                                onsave={handleAddDomain}
+                                oncancel={() => (showAddForm = false)}
+                            />
+                        </div>
+                    {/if}
+
+                    <!-- Domain List -->
+                    {#if domains.length === 0 && !showAddForm}
+                        <div
+                            class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-8 text-center"
+                        >
+                            <p class="text-gray-500 dark:text-gray-400 text-sm">
+                                No domains being tracked yet.
+                            </p>
+                            <p class="text-gray-500 text-xs mt-1">
+                                Click "Add Domain" to start tracking a website.
+                            </p>
+                        </div>
+                    {:else}
+                        <div class="space-y-2" role="list" aria-label="Configured domains">
+                            {#each domains as config (config.domain)}
+                                <div role="listitem">
+                                    <DomainCard
+                                        {config}
+                                        isSelected={selectedDomain === config.domain}
+                                        ontoggle={handleToggleDomain}
+                                        onselect={handleSelectDomain}
+                                        ondelete={handleInlineDelete}
+                                    />
+
+                                    <!-- Inline edit panel -->
+                                    {#if selectedDomain === config.domain}
+                                        <DomainConfigEditor
+                                            mode="edit"
+                                            initialConfig={config}
+                                            globalResetTime={settings.resetTime}
+                                            {lockedDay}
+                                            onsave={handleSaveEdit}
+                                            oncancel={() => {
+                                                selectedDomain = null;
+                                            }}
+                                        />
+                                    {/if}
+                                </div>
+                            {/each}
+                        </div>
+                    {/if}
+                </section>
+
+                <!-- Site Groups -->
+                <GroupsEditor
+                    {groups}
+                    domains={domains.map((d) => d.domain)}
+                    hasUsageForGroup={groupHasUsage}
+                    onsave={handleSaveGroup}
+                    onremove={handleRemoveGroup}
+                />
             </div>
-          {/if}
-        </section>
-
-        <!-- Site Groups -->
-        <GroupsEditor
-          {groups}
-          domains={domains.map((d) => d.domain)}
-          hasUsageForGroup={groupHasUsage}
-          onsave={handleSaveGroup}
-          onremove={handleRemoveGroup}
-        />
-      </div>
-    {/if}
-  </div>
+        {/if}
+    </div>
 </div>
 
 <!-- Delete Confirmation Dialog -->
 <ConfirmDialog
-  open={showDeleteConfirm}
-  title="Delete Domain"
-  message={`Are you sure you want to delete "${deletingDomain}"? This will remove all settings for this domain. Usage history will be preserved.`}
-  confirmLabel="Delete"
-  onconfirm={handleDeleteDomain}
-  oncancel={() => { showDeleteConfirm = false; deletingDomain = null; }}
+    open={showDeleteConfirm}
+    title="Delete Domain"
+    message={`Are you sure you want to delete "${deletingDomain}"? This will remove all settings for this domain. Usage history will be preserved.`}
+    confirmLabel="Delete"
+    onconfirm={handleDeleteDomain}
+    oncancel={() => {
+        showDeleteConfirm = false;
+        deletingDomain = null;
+    }}
 />
 
 <!-- Destructive Toggle Confirmation Dialog -->
 <DestructiveConfirmDialog
-  open={showDestructiveToggle}
-  title="Disable Active Domain"
-  message={`"${destructiveToggleDomain}" has active usage this period. Disabling it will stop all tracking immediately.`}
-  confirmText={destructiveToggleDomain ?? ''}
-  confirmLabel="Disable"
-  onconfirm={handleDestructiveToggleConfirm}
-  oncancel={() => { showDestructiveToggle = false; destructiveToggleDomain = null; }}
+    open={showDestructiveToggle}
+    title="Disable Active Domain"
+    message={`"${destructiveToggleDomain}" has active usage this period. Disabling it will stop all tracking immediately.`}
+    confirmText={destructiveToggleDomain ?? ''}
+    confirmLabel="Disable"
+    onconfirm={handleDestructiveToggleConfirm}
+    oncancel={() => {
+        showDestructiveToggle = false;
+        destructiveToggleDomain = null;
+    }}
 />

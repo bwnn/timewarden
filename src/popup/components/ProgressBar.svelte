@@ -25,15 +25,15 @@ let bgColorClass = $derived(
 </script>
 
 <div
-  class="w-full h-3 rounded-full {bgColorClass} overflow-hidden"
-  role="progressbar"
-  aria-valuenow={Math.floor(usedPercent)}
-  aria-valuemin={0}
-  aria-valuemax={100}
-  aria-label="Time usage: {Math.floor(usedPercent)}% used"
+    class="w-full h-3 rounded-full {bgColorClass} overflow-hidden"
+    role="progressbar"
+    aria-valuenow={Math.floor(usedPercent)}
+    aria-valuemin={0}
+    aria-valuemax={100}
+    aria-label="Time usage: {Math.floor(usedPercent)}% used"
 >
-  <div
-    class="h-full rounded-full transition-all duration-500 ease-out {barColorClass}"
-    style="width: {Math.min(100, usedPercent)}%"
-  ></div>
+    <div
+        class="h-full rounded-full transition-all duration-500 ease-out {barColorClass}"
+        style="width: {Math.min(100, usedPercent)}%"
+    ></div>
 </div>

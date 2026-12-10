@@ -27,6 +27,12 @@
             "enabled": false
         }
     },
+    "html": {
+        "experimentalFullSupportEnabled": true,
+        "formatter": {
+            "enabled": true
+        }
+    },
     "linter": {
         "rules": {
             "preset": "recommended",
@@ -56,13 +62,22 @@
             "includes": ["**/*.svelte"],
             "linter": {
                 "rules": {
-                    "style": {
-                        "useConst": "off",
-                        "useImportType": "off"
-                    },
-                    "correctness": {
-                        "noUnusedVariables": "off",
-                        "noUnusedImports": "off"
+                    "a11y": {
+                        "useSemanticElements": "off",
+                        "useFocusableInteractive": "off",
+                        "noStaticElementInteractions": "off",
+                        "noInteractiveElementToNoninteractiveRole": "off",
+                        "useKeyWithClickEvents": "off"
+                    }
+                }
+            }
+        },
+        {
+            "includes": ["src/settings/components/DomainCard.svelte"],
+            "linter": {
+                "rules": {
+                    "a11y": {
+                        "noLabelWithoutControl": "off"
                     }
                 }
             }

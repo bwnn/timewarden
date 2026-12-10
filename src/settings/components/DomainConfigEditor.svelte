@@ -351,443 +351,483 @@ function cancelWeeklyRaise() {
 </script>
 
 <div
-  class={mode === 'add'
-    ? 'bg-white dark:bg-gray-800 border border-blue-200 dark:border-blue-800 rounded-lg shadow-sm'
-    : 'border border-t-0 border-gray-200 dark:border-gray-700 rounded-b-lg bg-white dark:bg-gray-800'}
+    class={mode === 'add'
+        ? 'bg-white dark:bg-gray-800 border border-blue-200 dark:border-blue-800 rounded-lg shadow-sm'
+        : 'border border-t-0 border-gray-200 dark:border-gray-700 rounded-b-lg bg-white dark:bg-gray-800'}
 >
-  {#if mode === 'add'}
-    <div class="px-6 pt-6 pb-0">
-      <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4">Add New Site</h3>
-    </div>
-  {/if}
-
-  <div class="p-6 space-y-6">
-    <!-- Site Input (add mode only) -->
     {#if mode === 'add'}
-      <div>
-        <label for="domain-input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-          Site
-        </label>
-        <input
-          id="domain-input"
-          type="text"
-          bind:value={domainInput}
-          placeholder="youtube.com or youtube.com/shorts"
-          aria-describedby={domainHint ? 'site-help site-hint' : 'site-help'}
-          aria-invalid={error ? 'true' : undefined}
-          onkeydown={(e) => { if (e.key === 'Enter') handleSave(); }}
-          class="block w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm font-mono
-                 placeholder:text-gray-400 dark:placeholder:text-gray-500
-                 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-        />
-        <p id="site-help" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          Patterns: <code class="font-mono">example.com</code> (site and www),
-          <code class="font-mono">www.example.com</code> (that host only),
-          <code class="font-mono">*.example.com</code> (site and all subdomains),
-          <code class="font-mono">example.com/shorts</code> (that path and deeper).
-        </p>
-        {#if domainHint}
-          <p id="site-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{domainHint}</p>
+        <div class="px-6 pt-6 pb-0">
+            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4">
+                Add New Site
+            </h3>
+        </div>
+    {/if}
+
+    <div class="p-6 space-y-6">
+        <!-- Site Input (add mode only) -->
+        {#if mode === 'add'}
+            <div>
+                <label
+                    for="domain-input"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                    Site
+                </label>
+                <input
+                    id="domain-input"
+                    type="text"
+                    bind:value={domainInput}
+                    placeholder="youtube.com or youtube.com/shorts"
+                    aria-describedby={domainHint ? 'site-help site-hint' : 'site-help'}
+                    aria-invalid={error ? 'true' : undefined}
+                    onkeydown={(e) => {
+                        if (e.key === 'Enter') handleSave();
+                    }}
+                    class="block w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm font-mono placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                >
+                <p id="site-help" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Patterns: <code class="font-mono">example.com</code> (site and www),
+                    <code class="font-mono">www.example.com</code> (that host only),
+                    <code class="font-mono">*.example.com</code> (site and all subdomains),
+                    <code class="font-mono">example.com/shorts</code> (that path and deeper).
+                </p>
+                {#if domainHint}
+                    <p id="site-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        {domainHint}
+                    </p>
+                {/if}
+            </div>
         {/if}
-      </div>
-    {/if}
 
-    <!-- Default Daily Limit -->
-    <div>
-      <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Default Daily Limit</span>
-      <div class="flex items-center gap-2">
-        <label class="sr-only" for="limit-hours">Hours</label>
-        <input
-          id="limit-hours"
-          type="number"
-          value={limitHours}
-          min="0"
-          max="24"
-          onchange={(e) =>
-            handleLimitChange(
-              parseInt((e.target as HTMLInputElement).value) || 0,
-              limitMinutes,
-              limitSeconds
-            )}
-          class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-        />
-        <span class="text-sm text-gray-500 dark:text-gray-400">h</span>
-        <label class="sr-only" for="limit-minutes">Minutes</label>
-        <input
-          id="limit-minutes"
-          type="number"
-          value={limitMinutes}
-          min="0"
-          max="59"
-          onchange={(e) =>
-            handleLimitChange(
-              limitHours,
-              parseInt((e.target as HTMLInputElement).value) || 0,
-              limitSeconds
-            )}
-          class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-        />
-        <span class="text-sm text-gray-500 dark:text-gray-400">m</span>
-        <label class="sr-only" for="limit-seconds">Seconds</label>
-        <input
-          id="limit-seconds"
-          type="number"
-          value={limitSeconds}
-          min="0"
-          max="59"
-          onchange={(e) =>
-            handleLimitChange(
-              limitHours,
-              limitMinutes,
-              parseInt((e.target as HTMLInputElement).value) || 0
-            )}
-          class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-        />
-        <span class="text-sm text-gray-500 dark:text-gray-400">s</span>
-        <span class="text-xs text-gray-500 ml-2">
-          ({formatLimitSeconds(config.dailyLimitSeconds)})
-        </span>
-      </div>
-      {#if lockedDay !== null}
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          Changes to the limit and reset time apply from the next reset.
-        </p>
-      {/if}
-    </div>
-
-    <!-- Optional Weekly Limit -->
-    <div>
-      <div class="flex items-center justify-between mb-2">
+        <!-- Default Daily Limit -->
         <div>
-          <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">Weekly Limit</span>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-            Optional cap for this site across the week, in addition to its daily limit.
-          </p>
-        </div>
-        <label class="relative inline-flex items-center cursor-pointer">
-          <input
-            type="checkbox"
-            checked={useWeeklyLimit}
-            onchange={(e) => handleWeeklyToggle((e.target as HTMLInputElement).checked)}
-            class="sr-only peer"
-            aria-label="Enable a weekly limit for this site"
-          />
-          <div class="w-9 h-5 bg-gray-200 dark:bg-gray-600 rounded-full peer peer-checked:bg-blue-600
-                      after:content-[''] after:absolute after:top-0.5 after:start-0.5
-                      after:bg-white after:rounded-full after:h-4 after:w-4
-                      after:transition-all peer-checked:after:translate-x-full
-                      peer-focus:ring-2 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800"></div>
-        </label>
-      </div>
-
-      {#if useWeeklyLimit}
-        <div class="flex items-center gap-2">
-          <label class="sr-only" for="weekly-limit-hours">Weekly hours</label>
-          <input
-            id="weekly-limit-hours"
-            type="number"
-            value={weeklyLimitHours}
-            min="0"
-            max="168"
-            onchange={(e) =>
-              handleWeeklyLimitChange(
-                parseInt((e.target as HTMLInputElement).value) || 0,
-                weeklyLimitMinutes,
-                weeklyLimitSeconds
-              )}
-            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                   focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-          />
-          <span class="text-sm text-gray-500 dark:text-gray-400">h</span>
-          <label class="sr-only" for="weekly-limit-minutes">Weekly minutes</label>
-          <input
-            id="weekly-limit-minutes"
-            type="number"
-            value={weeklyLimitMinutes}
-            min="0"
-            max="59"
-            onchange={(e) =>
-              handleWeeklyLimitChange(
-                weeklyLimitHours,
-                parseInt((e.target as HTMLInputElement).value) || 0,
-                weeklyLimitSeconds
-              )}
-            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                   focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-          />
-          <span class="text-sm text-gray-500 dark:text-gray-400">m</span>
-          <label class="sr-only" for="weekly-limit-seconds">Weekly seconds</label>
-          <input
-            id="weekly-limit-seconds"
-            type="number"
-            value={weeklyLimitSeconds}
-            min="0"
-            max="59"
-            onchange={(e) =>
-              handleWeeklyLimitChange(
-                weeklyLimitHours,
-                weeklyLimitMinutes,
-                parseInt((e.target as HTMLInputElement).value) || 0
-              )}
-            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                   focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-          />
-          <span class="text-sm text-gray-500 dark:text-gray-400">s</span>
-          <span class="text-xs text-gray-500 ml-2">
-            ({formatLimitSeconds(weeklyTotal)})
-          </span>
-        </div>
-      {/if}
-    </div>
-
-    <!-- Advanced Options Toggle -->
-    <div>
-      <button
-        type="button"
-        onclick={() => (showAdvanced = !showAdvanced)}
-        class="flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors"
-      >
-        <svg
-          class="w-4 h-4 transition-transform duration-200 {showAdvanced ? 'rotate-90' : ''}"
-          fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"
-        >
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-        </svg>
-        Advanced Options
-      </button>
-    </div>
-
-    <!-- Advanced Options Section -->
-    {#if showAdvanced}
-      <div class="space-y-6">
-        <!-- Domain Reset Time -->
-        <fieldset>
-          <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Reset Time</legend>
-          <div class="space-y-2">
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="reset-mode-{mode}"
-                checked={!useCustomReset}
-                onchange={() => handleResetToggle(false)}
-                class="text-blue-600 focus:ring-blue-500"
-              />
-              <span class="text-sm text-gray-700 dark:text-gray-300">
-                Use global default
-                <span class="text-gray-500">({globalResetTime})</span>
-              </span>
-            </label>
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="reset-mode-{mode}"
-                checked={useCustomReset}
-                onchange={() => handleResetToggle(true)}
-                class="text-blue-600 focus:ring-blue-500"
-              />
-              <span class="text-sm text-gray-700 dark:text-gray-300">Custom reset time</span>
-            </label>
-            {#if useCustomReset}
-              <div class="ml-6 w-28">
-                <TimePicker
-                  value={config.resetTime ?? globalResetTime}
-                  id="domain-reset-time-{mode}"
-                  ariaLabel="Custom reset time"
-                  onchange={handleResetChange}
-                />
-              </div>
-            {/if}
-          </div>
-        </fieldset>
-
-        <!-- Pause Allowance -->
-        <div>
-          <label for="pause-allowance-{mode}" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Pause Allowance</label>
-          <div class="flex items-center gap-2">
-            <input
-              id="pause-allowance-{mode}"
-              type="number"
-              value={Math.floor(config.pauseAllowanceSeconds / 60)}
-              min="0"
-              max="60"
-              onchange={(e) =>
-                handlePauseChange(
-                  (parseInt((e.target as HTMLInputElement).value) || 0) * 60
-                )}
-              class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                     focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-            />
-            <span class="text-sm text-gray-500 dark:text-gray-400">minutes per day</span>
-          </div>
-          <p class="text-xs text-gray-500 mt-1">Maximum time you can pause tracking per day</p>
-        </div>
-
-        <!-- Pause Delay -->
-        <div>
-          <label for="pause-delay-{mode}" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Pause Delay</label>
-          <div class="flex items-center gap-2">
-            <select
-              id="pause-delay-{mode}"
-              value={String(config.pauseDelaySeconds)}
-              onchange={(e) => handlePauseDelayChange((e.target as HTMLSelectElement).value)}
-              class="w-28 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                     focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+            <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
+                >Default Daily Limit</span
             >
-              {#each PAUSE_DELAY_OPTIONS as option}
-                <option value={String(option)}>{option === 0 ? 'Off' : `${option}s`}</option>
-              {/each}
-            </select>
-          </div>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            Wait before a pause starts, so pausing takes a deliberate hold.
-          </p>
-        </div>
-
-        <!-- Max Pauses per Day -->
-        <div>
-          <label for="max-pauses-{mode}" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Max Pauses per Day</label>
-          <div class="flex items-center gap-2">
-            <input
-              id="max-pauses-{mode}"
-              type="number"
-              value={config.maxPausesPerPeriod}
-              min="0"
-              max={MAX_PAUSES_PER_PERIOD}
-              step="1"
-              onchange={(e) =>
-                handleMaxPausesChange(parseInt((e.target as HTMLInputElement).value) || 0)}
-              class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm
-                     focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
-            />
-            <span class="text-sm text-gray-500 dark:text-gray-400">pauses</span>
-          </div>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            0 means unlimited. Each pause you start counts, even if you resume early.
-          </p>
-        </div>
-
-        <!-- Day Overrides -->
-        <div>
-          <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Day Overrides</span>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
-            Customize limits and reset times for specific days. Click "Default" to set a custom value.
-          </p>
-          <DayOverrideGrid
-            dayOverrides={config.dayOverrides}
-            defaultLimitSeconds={config.dailyLimitSeconds}
-            defaultResetTime={effectiveResetTime}
-            {lockedDay}
-            onchange={handleDayOverridesChange}
-          />
-        </div>
-
-        <!-- Blocked Hours -->
-        <div>
-          <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Blocked Hours</span>
-          <BlockScheduleEditor
-            schedules={config.blockSchedules ?? []}
-            onchange={handleBlockSchedulesChange}
-          />
-        </div>
-
-        <!-- Notification Rules -->
-        <fieldset>
-          <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Notification Rules</legend>
-          <div class="space-y-2">
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="notification-mode-{mode}"
-                checked={config.useGlobalNotifications}
-                onchange={() => handleNotificationModeChange(true)}
-                class="text-blue-600 focus:ring-blue-500"
-              />
-              <span class="text-sm text-gray-700 dark:text-gray-300">Use global defaults</span>
-            </label>
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="notification-mode-{mode}"
-                checked={!config.useGlobalNotifications}
-                onchange={() => handleNotificationModeChange(false)}
-                class="text-blue-600 focus:ring-blue-500"
-              />
-              <span class="text-sm text-gray-700 dark:text-gray-300">Custom rules for this domain</span>
-            </label>
-            {#if !config.useGlobalNotifications && config.notificationRules}
-              <div class="ml-6 mt-2">
-                <NotificationRulesEditor
-                  rules={config.notificationRules}
-                  onchange={handleNotificationRulesChange}
-                />
-              </div>
+            <div class="flex items-center gap-2">
+                <label class="sr-only" for="limit-hours">Hours</label>
+                <input
+                    id="limit-hours"
+                    type="number"
+                    value={limitHours}
+                    min="0"
+                    max="24"
+                    onchange={(e) =>
+                        handleLimitChange(
+                            parseInt((e.target as HTMLInputElement).value, 10) || 0,
+                            limitMinutes,
+                            limitSeconds,
+                        )}
+                    class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                >
+                <span class="text-sm text-gray-500 dark:text-gray-400">h</span>
+                <label class="sr-only" for="limit-minutes">Minutes</label>
+                <input
+                    id="limit-minutes"
+                    type="number"
+                    value={limitMinutes}
+                    min="0"
+                    max="59"
+                    onchange={(e) =>
+                        handleLimitChange(
+                            limitHours,
+                            parseInt((e.target as HTMLInputElement).value, 10) || 0,
+                            limitSeconds,
+                        )}
+                    class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                >
+                <span class="text-sm text-gray-500 dark:text-gray-400">m</span>
+                <label class="sr-only" for="limit-seconds">Seconds</label>
+                <input
+                    id="limit-seconds"
+                    type="number"
+                    value={limitSeconds}
+                    min="0"
+                    max="59"
+                    onchange={(e) =>
+                        handleLimitChange(
+                            limitHours,
+                            limitMinutes,
+                            parseInt((e.target as HTMLInputElement).value, 10) || 0,
+                        )}
+                    class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                >
+                <span class="text-sm text-gray-500 dark:text-gray-400">s</span>
+                <span class="text-xs text-gray-500 ml-2">
+                    ({formatLimitSeconds(config.dailyLimitSeconds)})
+                </span>
+            </div>
+            {#if lockedDay !== null}
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Changes to the limit and reset time apply from the next reset.
+                </p>
             {/if}
-          </div>
-        </fieldset>
-      </div>
-    {/if}
+        </div>
 
-    <!-- Error message -->
-    {#if error}
-      <p class="text-sm text-red-600 dark:text-red-400" role="alert">{error}</p>
-    {/if}
-  </div>
+        <!-- Optional Weekly Limit -->
+        <div>
+            <div class="flex items-center justify-between mb-2">
+                <div>
+                    <span class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        >Weekly Limit</span
+                    >
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                        Optional cap for this site across the week, in addition to its daily limit.
+                    </p>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                    <input
+                        type="checkbox"
+                        checked={useWeeklyLimit}
+                        onchange={(e) => handleWeeklyToggle((e.target as HTMLInputElement).checked)}
+                        class="sr-only peer"
+                        aria-label="Enable a weekly limit for this site"
+                    >
+                    <div
+                        class="w-9 h-5 bg-gray-200 dark:bg-gray-600 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full peer-focus:ring-2 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800"
+                    ></div>
+                </label>
+            </div>
 
-  <!-- Action Bar -->
-  <div class="px-6 py-4 bg-gray-50 dark:bg-gray-800/50 border-t border-gray-200 dark:border-gray-700 rounded-b-lg flex items-center justify-end gap-3">
-    {#if saveStatus === 'saved'}
-      <span class="text-sm text-green-600 dark:text-green-400" role="status">Saved!</span>
-    {:else if saveStatus === 'error'}
-      <span class="text-sm text-red-600 dark:text-red-400" role="alert">
-        Save failed{saveErrorMessage ? `: ${saveErrorMessage}` : ''}
-      </span>
-    {/if}
-    {#if mode === 'edit' && isDirty}
-      <button
-        type="button"
-        onclick={handleRevert}
-        class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md
-               hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors"
-      >
-        Revert Changes
-      </button>
-    {/if}
-    <button
-      type="button"
-      onclick={oncancel}
-      class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md
-             hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-300 dark:focus:ring-gray-600 transition-colors"
+            {#if useWeeklyLimit}
+                <div class="flex items-center gap-2">
+                    <label class="sr-only" for="weekly-limit-hours">Weekly hours</label>
+                    <input
+                        id="weekly-limit-hours"
+                        type="number"
+                        value={weeklyLimitHours}
+                        min="0"
+                        max="168"
+                        onchange={(e) =>
+                            handleWeeklyLimitChange(
+                                parseInt((e.target as HTMLInputElement).value, 10) || 0,
+                                weeklyLimitMinutes,
+                                weeklyLimitSeconds,
+                            )}
+                        class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    >
+                    <span class="text-sm text-gray-500 dark:text-gray-400">h</span>
+                    <label class="sr-only" for="weekly-limit-minutes">Weekly minutes</label>
+                    <input
+                        id="weekly-limit-minutes"
+                        type="number"
+                        value={weeklyLimitMinutes}
+                        min="0"
+                        max="59"
+                        onchange={(e) =>
+                            handleWeeklyLimitChange(
+                                weeklyLimitHours,
+                                parseInt((e.target as HTMLInputElement).value, 10) || 0,
+                                weeklyLimitSeconds,
+                            )}
+                        class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    >
+                    <span class="text-sm text-gray-500 dark:text-gray-400">m</span>
+                    <label class="sr-only" for="weekly-limit-seconds">Weekly seconds</label>
+                    <input
+                        id="weekly-limit-seconds"
+                        type="number"
+                        value={weeklyLimitSeconds}
+                        min="0"
+                        max="59"
+                        onchange={(e) =>
+                            handleWeeklyLimitChange(
+                                weeklyLimitHours,
+                                weeklyLimitMinutes,
+                                parseInt((e.target as HTMLInputElement).value, 10) || 0,
+                            )}
+                        class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    >
+                    <span class="text-sm text-gray-500 dark:text-gray-400">s</span>
+                    <span class="text-xs text-gray-500 ml-2">
+                        ({formatLimitSeconds(weeklyTotal)})
+                    </span>
+                </div>
+            {/if}
+        </div>
+
+        <!-- Advanced Options Toggle -->
+        <div>
+            <button
+                type="button"
+                onclick={() => (showAdvanced = !showAdvanced)}
+                class="flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors"
+            >
+                <svg
+                    aria-hidden="true"
+                    class="w-4 h-4 transition-transform duration-200 {showAdvanced
+                        ? 'rotate-90'
+                        : ''}"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    viewBox="0 0 24 24"
+                >
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+                Advanced Options
+            </button>
+        </div>
+
+        <!-- Advanced Options Section -->
+        {#if showAdvanced}
+            <div class="space-y-6">
+                <!-- Domain Reset Time -->
+                <fieldset>
+                    <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Reset Time
+                    </legend>
+                    <div class="space-y-2">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input
+                                type="radio"
+                                name="reset-mode-{mode}"
+                                checked={!useCustomReset}
+                                onchange={() => handleResetToggle(false)}
+                                class="text-blue-600 focus:ring-blue-500"
+                            >
+                            <span class="text-sm text-gray-700 dark:text-gray-300">
+                                Use global default
+                                <span class="text-gray-500">({globalResetTime})</span>
+                            </span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input
+                                type="radio"
+                                name="reset-mode-{mode}"
+                                checked={useCustomReset}
+                                onchange={() => handleResetToggle(true)}
+                                class="text-blue-600 focus:ring-blue-500"
+                            >
+                            <span class="text-sm text-gray-700 dark:text-gray-300"
+                                >Custom reset time</span
+                            >
+                        </label>
+                        {#if useCustomReset}
+                            <div class="ml-6 w-28">
+                                <TimePicker
+                                    value={config.resetTime ?? globalResetTime}
+                                    id="domain-reset-time-{mode}"
+                                    ariaLabel="Custom reset time"
+                                    onchange={handleResetChange}
+                                />
+                            </div>
+                        {/if}
+                    </div>
+                </fieldset>
+
+                <!-- Pause Allowance -->
+                <div>
+                    <label
+                        for="pause-allowance-{mode}"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
+                        >Pause Allowance</label
+                    >
+                    <div class="flex items-center gap-2">
+                        <input
+                            id="pause-allowance-{mode}"
+                            type="number"
+                            value={Math.floor(config.pauseAllowanceSeconds / 60)}
+                            min="0"
+                            max="60"
+                            onchange={(e) =>
+                                handlePauseChange(
+                                    (parseInt((e.target as HTMLInputElement).value, 10) || 0) * 60,
+                                )}
+                            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                        >
+                        <span class="text-sm text-gray-500 dark:text-gray-400"
+                            >minutes per day</span
+                        >
+                    </div>
+                    <p class="text-xs text-gray-500 mt-1">
+                        Maximum time you can pause tracking per day
+                    </p>
+                </div>
+
+                <!-- Pause Delay -->
+                <div>
+                    <label
+                        for="pause-delay-{mode}"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
+                        >Pause Delay</label
+                    >
+                    <div class="flex items-center gap-2">
+                        <select
+                            id="pause-delay-{mode}"
+                            value={String(config.pauseDelaySeconds)}
+                            onchange={(e) =>
+                                handlePauseDelayChange((e.target as HTMLSelectElement).value)}
+                            class="w-28 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                        >
+                            {#each PAUSE_DELAY_OPTIONS as option}
+                                <option value={String(option)}>
+                                    {option === 0 ? 'Off' : `${option}s`}
+                                </option>
+                            {/each}
+                        </select>
+                    </div>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        Wait before a pause starts, so pausing takes a deliberate hold.
+                    </p>
+                </div>
+
+                <!-- Max Pauses per Day -->
+                <div>
+                    <label
+                        for="max-pauses-{mode}"
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
+                        >Max Pauses per Day</label
+                    >
+                    <div class="flex items-center gap-2">
+                        <input
+                            id="max-pauses-{mode}"
+                            type="number"
+                            value={config.maxPausesPerPeriod}
+                            min="0"
+                            max={MAX_PAUSES_PER_PERIOD}
+                            step="1"
+                            onchange={(e) =>
+                                handleMaxPausesChange(
+                                    parseInt((e.target as HTMLInputElement).value, 10) || 0,
+                                )}
+                            class="w-20 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                        >
+                        <span class="text-sm text-gray-500 dark:text-gray-400">pauses</span>
+                    </div>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        0 means unlimited. Each pause you start counts, even if you resume early.
+                    </p>
+                </div>
+
+                <!-- Day Overrides -->
+                <div>
+                    <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                        >Day Overrides</span
+                    >
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                        Customize limits and reset times for specific days. Click "Default" to set a
+                        custom value.
+                    </p>
+                    <DayOverrideGrid
+                        dayOverrides={config.dayOverrides}
+                        defaultLimitSeconds={config.dailyLimitSeconds}
+                        defaultResetTime={effectiveResetTime}
+                        {lockedDay}
+                        onchange={handleDayOverridesChange}
+                    />
+                </div>
+
+                <!-- Blocked Hours -->
+                <div>
+                    <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                        >Blocked Hours</span
+                    >
+                    <BlockScheduleEditor
+                        schedules={config.blockSchedules ?? []}
+                        onchange={handleBlockSchedulesChange}
+                    />
+                </div>
+
+                <!-- Notification Rules -->
+                <fieldset>
+                    <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                        Notification Rules
+                    </legend>
+                    <div class="space-y-2">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input
+                                type="radio"
+                                name="notification-mode-{mode}"
+                                checked={config.useGlobalNotifications}
+                                onchange={() => handleNotificationModeChange(true)}
+                                class="text-blue-600 focus:ring-blue-500"
+                            >
+                            <span class="text-sm text-gray-700 dark:text-gray-300"
+                                >Use global defaults</span
+                            >
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input
+                                type="radio"
+                                name="notification-mode-{mode}"
+                                checked={!config.useGlobalNotifications}
+                                onchange={() => handleNotificationModeChange(false)}
+                                class="text-blue-600 focus:ring-blue-500"
+                            >
+                            <span class="text-sm text-gray-700 dark:text-gray-300"
+                                >Custom rules for this domain</span
+                            >
+                        </label>
+                        {#if !config.useGlobalNotifications && config.notificationRules}
+                            <div class="ml-6 mt-2">
+                                <NotificationRulesEditor
+                                    rules={config.notificationRules}
+                                    onchange={handleNotificationRulesChange}
+                                />
+                            </div>
+                        {/if}
+                    </div>
+                </fieldset>
+            </div>
+        {/if}
+
+        <!-- Error message -->
+        {#if error}
+            <p class="text-sm text-red-600 dark:text-red-400" role="alert">{error}</p>
+        {/if}
+    </div>
+
+    <!-- Action Bar -->
+    <div
+        class="px-6 py-4 bg-gray-50 dark:bg-gray-800/50 border-t border-gray-200 dark:border-gray-700 rounded-b-lg flex items-center justify-end gap-3"
     >
-      Cancel
-    </button>
-    <button
-      type="button"
-      onclick={handleSave}
-      disabled={saveStatus === 'saving'}
-      class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md
-             hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500
-             disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-    >
-      {#if saveStatus === 'saving'}
-        Saving...
-      {:else if mode === 'add'}
-        Add Site
-      {:else}
-        Save Changes
-      {/if}
-    </button>
-  </div>
+        {#if saveStatus === 'saved'}
+            <span class="text-sm text-green-600 dark:text-green-400" role="status">Saved!</span>
+        {:else if saveStatus === 'error'}
+            <span class="text-sm text-red-600 dark:text-red-400" role="alert">
+                Save failed{saveErrorMessage ? `: ${saveErrorMessage}` : ''}
+            </span>
+        {/if}
+        {#if mode === 'edit' && isDirty}
+            <button
+                type="button"
+                onclick={handleRevert}
+                class="px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors"
+            >
+                Revert Changes
+            </button>
+        {/if}
+        <button
+            type="button"
+            onclick={oncancel}
+            class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-300 dark:focus:ring-gray-600 transition-colors"
+        >
+            Cancel
+        </button>
+        <button
+            type="button"
+            onclick={handleSave}
+            disabled={saveStatus === 'saving'}
+            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        >
+            {#if saveStatus === 'saving'}
+                Saving...
+            {:else if mode === 'add'}
+                Add Site
+            {:else}
+                Save Changes
+            {/if}
+        </button>
+    </div>
 </div>
 
 <DestructiveConfirmDialog
-  open={showWeeklyRaiseConfirm}
-  title="Raise Weekly Limit"
-  message={`Raising the weekly limit for "${pendingRaiseConfig?.domain ?? config.domain}" weakens its enforcement. Type the site to confirm.`}
-  confirmText={pendingRaiseConfig?.domain ?? config.domain}
-  confirmLabel="Raise limit"
-  onconfirm={confirmWeeklyRaise}
-  oncancel={cancelWeeklyRaise}
+    open={showWeeklyRaiseConfirm}
+    title="Raise Weekly Limit"
+    message={`Raising the weekly limit for "${pendingRaiseConfig?.domain ?? config.domain}" weakens its enforcement. Type the site to confirm.`}
+    confirmText={pendingRaiseConfig?.domain ?? config.domain}
+    confirmLabel="Raise limit"
+    onconfirm={confirmWeeklyRaise}
+    oncancel={cancelWeeklyRaise}
 />

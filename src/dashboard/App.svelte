@@ -178,117 +178,144 @@ function formatTotalTime(seconds: number): string {
 </script>
 
 <main class="min-h-screen bg-gray-50 dark:bg-gray-900">
-  <!-- Header -->
-  <div class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-    <div class="max-w-5xl mx-auto px-6 py-4">
-      <div class="flex items-center justify-between">
-        <div>
-          <h1 class="text-xl font-semibold text-gray-900 dark:text-gray-100">TimeWarden Dashboard</h1>
-          <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Analytics and usage insights</p>
-        </div>
-        <div class="flex items-center gap-3">
-          <DateRangeSelector value={range} onchange={handleRangeChange} />
-          <button
-            type="button"
-            class="text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-            onclick={() => { browser.runtime.openOptionsPage(); }}
-            aria-label="Open settings"
-          >
-            Settings
-          </button>
-        </div>
-      </div>
+    <!-- Header -->
+    <div class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+        <div class="max-w-5xl mx-auto px-6 py-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h1 class="text-xl font-semibold text-gray-900 dark:text-gray-100">
+                        TimeWarden Dashboard
+                    </h1>
+                    <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+                        Analytics and usage insights
+                    </p>
+                </div>
+                <div class="flex items-center gap-3">
+                    <DateRangeSelector value={range} onchange={handleRangeChange} />
+                    <button
+                        type="button"
+                        class="text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                        onclick={() => {
+                            browser.runtime.openOptionsPage();
+                        }}
+                        aria-label="Open settings"
+                    >
+                        Settings
+                    </button>
+                </div>
+            </div>
 
-      <!-- Section navigation -->
-      <div class="flex gap-1 mt-4 -mb-px" aria-label="Dashboard sections" role="tablist">
-        {#each sections as section}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSection === section.id}
-            aria-controls="section-{section.id}"
-            class="px-3 py-2 text-sm font-medium rounded-t-lg transition-colors {activeSection === section.id
-              ? 'text-blue-600 dark:text-blue-400 border-b-2 border-blue-600 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-900/20'
-              : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'}"
-            onclick={() => scrollToSection(section.id)}
-          >
-            {section.label}
-          </button>
-        {/each}
-      </div>
+            <!-- Section navigation -->
+            <div class="flex gap-1 mt-4 -mb-px" aria-label="Dashboard sections" role="tablist">
+                {#each sections as section}
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeSection === section.id}
+                        aria-controls="section-{section.id}"
+                        class="px-3 py-2 text-sm font-medium rounded-t-lg transition-colors {activeSection ===
+                        section.id
+                            ? 'text-blue-600 dark:text-blue-400 border-b-2 border-blue-600 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-900/20'
+                            : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'}"
+                        onclick={() => scrollToSection(section.id)}
+                    >
+                        {section.label}
+                    </button>
+                {/each}
+            </div>
+        </div>
     </div>
-  </div>
 
-  <!-- Content -->
-  <div class="max-w-5xl mx-auto px-6 py-6">
-    {#if loading}
-      <div class="flex items-center justify-center py-20" role="status" aria-label="Loading">
-        <div class="text-gray-500 dark:text-gray-400">Loading dashboard data...</div>
-      </div>
-    {:else if error}
-      <div class="flex flex-col items-center justify-center py-20 gap-3" role="alert">
-        <div class="text-red-600 dark:text-red-400">{error}</div>
-        <button
-          type="button"
-          class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium"
-          onclick={loadData}
-        >
-          Retry
-        </button>
-      </div>
-    {:else}
-      <!-- Summary cards -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
-        <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-          <div class="text-sm text-gray-500 dark:text-gray-400">Total Time Tracked</div>
-          <div class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">{formatTotalTime(totalTimeSeconds)}</div>
-          <div class="text-xs text-gray-500 mt-0.5">in {range === '7d' ? '7' : range === '14d' ? '14' : '30'} days</div>
-        </div>
-        <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-          <div class="text-sm text-gray-500 dark:text-gray-400">Most Used Domain</div>
-          <div class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">{mostUsedDomain?.domain ?? '--'}</div>
-          {#if mostUsedDomain}
-            <div class="text-xs text-gray-500 mt-0.5">{formatTotalTime(mostUsedDomain.totalSeconds)}</div>
-          {/if}
-        </div>
-        <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-          <div class="text-sm text-gray-500 dark:text-gray-400">Times Blocked</div>
-          <div class="text-2xl font-bold {domainsAtLimit > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'} mt-1">{domainsAtLimit}</div>
-          <div class="text-xs text-gray-500 mt-0.5">domain-day blocks</div>
-        </div>
-      </div>
+    <!-- Content -->
+    <div class="max-w-5xl mx-auto px-6 py-6">
+        {#if loading}
+            <div class="flex items-center justify-center py-20" role="status" aria-label="Loading">
+                <div class="text-gray-500 dark:text-gray-400">Loading dashboard data...</div>
+            </div>
+        {:else if error}
+            <div class="flex flex-col items-center justify-center py-20 gap-3" role="alert">
+                <div class="text-red-600 dark:text-red-400">{error}</div>
+                <button
+                    type="button"
+                    class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium"
+                    onclick={loadData}
+                >
+                    Retry
+                </button>
+            </div>
+        {:else}
+            <!-- Summary cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+                <div
+                    class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4"
+                >
+                    <div class="text-sm text-gray-500 dark:text-gray-400">Total Time Tracked</div>
+                    <div class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">
+                        {formatTotalTime(totalTimeSeconds)}
+                    </div>
+                    <div class="text-xs text-gray-500 mt-0.5">
+                        in {range === '7d' ? '7' : range === '14d' ? '14' : '30'} days
+                    </div>
+                </div>
+                <div
+                    class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4"
+                >
+                    <div class="text-sm text-gray-500 dark:text-gray-400">Most Used Domain</div>
+                    <div class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">
+                        {mostUsedDomain?.domain ?? '--'}
+                    </div>
+                    {#if mostUsedDomain}
+                        <div class="text-xs text-gray-500 mt-0.5">
+                            {formatTotalTime(mostUsedDomain.totalSeconds)}
+                        </div>
+                    {/if}
+                </div>
+                <div
+                    class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4"
+                >
+                    <div class="text-sm text-gray-500 dark:text-gray-400">Times Blocked</div>
+                    <div
+                        class="text-2xl font-bold {domainsAtLimit > 0
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-emerald-600 dark:text-emerald-400'} mt-1"
+                    >
+                        {domainsAtLimit}
+                    </div>
+                    <div class="text-xs text-gray-500 mt-0.5">domain-day blocks</div>
+                </div>
+            </div>
 
-      <!-- Sections -->
-      <div class="space-y-10">
-        <div id="section-overview" role="tabpanel">
-          <TodayOverview today={todayData} />
-        </div>
+            <!-- Sections -->
+            <div class="space-y-10">
+                <div id="section-overview" role="tabpanel">
+                    <TodayOverview today={todayData} />
+                </div>
 
-        <div id="section-chart" role="tabpanel">
-          <HistoricalChart days={filledDays} domains={chartDomains} />
-        </div>
+                <div id="section-chart" role="tabpanel">
+                    <HistoricalChart days={filledDays} domains={chartDomains} />
+                </div>
 
-        <div id="section-domains" role="tabpanel">
-          <DomainBreakdown aggregates={domainAggregates} {range} />
-        </div>
+                <div id="section-domains" role="tabpanel">
+                    <DomainBreakdown aggregates={domainAggregates} {range} />
+                </div>
 
-        <div id="section-sessions" role="tabpanel">
-          <SessionAnalytics data={sessionData} />
-        </div>
+                <div id="section-sessions" role="tabpanel">
+                    <SessionAnalytics data={sessionData} />
+                </div>
 
-        <div id="section-blocking" role="tabpanel">
-          <BlockingStats data={blockingData} />
-        </div>
+                <div id="section-blocking" role="tabpanel">
+                    <BlockingStats data={blockingData} />
+                </div>
 
-        <div id="section-insights" role="tabpanel">
-          <BehavioralInsights data={insightsData} />
-        </div>
-      </div>
+                <div id="section-insights" role="tabpanel">
+                    <BehavioralInsights data={insightsData} />
+                </div>
+            </div>
 
-      <!-- Footer -->
-      <div class="mt-12 pb-8 text-center text-xs text-gray-600 dark:text-gray-500">
-        Data covers up to 30 days. Oldest entries are pruned automatically.
-      </div>
-    {/if}
-  </div>
+            <!-- Footer -->
+            <div class="mt-12 pb-8 text-center text-xs text-gray-600 dark:text-gray-500">
+                Data covers up to 30 days. Oldest entries are pruned automatically.
+            </div>
+        {/if}
+    </div>
 </main>
