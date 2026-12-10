@@ -13,10 +13,10 @@ let error = $state<string | null>(null);
 let stats = $state<BlockedStatusResponse | null>(null);
 let domain = $state('');
 let cleanupTheme: (() => void) | null = null;
-/** Validated original URL to offer after a scheduled block ends. */
+/** Validated original URL to offer after a temporary block ends. */
 let continueUrl = $state<string | null>(null);
-/** Whether this page ever showed a scheduled block (limit blocks get no link). */
-let sawScheduleBlock = $state(false);
+/** Whether this page showed a schedule or focus block (limit blocks get no link). */
+let sawTemporaryBlock = $state(false);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Check every 30 seconds whether the block has cleared. */
@@ -84,8 +84,8 @@ async function refreshStatus(): Promise<void> {
     try {
         const next = await getBlockedStatus(domain);
         stats = next;
-        if (next.blockReason === 'schedule') {
-            sawScheduleBlock = true;
+        if (next.blockReason === 'schedule' || next.blockReason === 'focus') {
+            sawTemporaryBlock = true;
         }
     } catch (err) {
         console.warn('[TimeWarden] Failed to refresh blocked status:', err);
@@ -108,8 +108,8 @@ async function loadData(): Promise<void> {
 
     try {
         stats = await getBlockedStatus(domain);
-        if (stats.blockReason === 'schedule') {
-            sawScheduleBlock = true;
+        if (stats.blockReason === 'schedule' || stats.blockReason === 'focus') {
+            sawTemporaryBlock = true;
         }
         loading = false;
     } catch (err) {
@@ -178,7 +178,67 @@ function openDashboard(): void {
     </div>
   {:else if stats}
     <div class="max-w-md w-full">
-      {#if stats.blockReason === 'schedule'}
+      {#if stats.blockReason === 'focus'}
+        <!-- Focus mode -->
+        <div class="text-center mb-8">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-violet-100 dark:bg-violet-900/40 rounded-full mb-4">
+            <svg class="w-8 h-8 text-violet-600 dark:text-violet-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Focus mode</h1>
+          <p class="text-gray-500 dark:text-gray-400 text-lg">
+            <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{stats.domain}</span>
+            {#if formatBlockedUntil(stats.blockedUntil)}
+              is blocked until {formatBlockedUntil(stats.blockedUntil)}
+            {:else}
+              is blocked while focus mode is on
+            {/if}
+          </p>
+        </div>
+
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
+          <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
+            Focus Mode
+          </h2>
+
+          <dl class="space-y-4">
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Rule</dt>
+              <dd class="font-semibold font-mono text-gray-900 dark:text-gray-100">{stats.domain}</dd>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Blocked Until</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">
+                {formatBlockedUntil(stats.blockedUntil) || 'Focus ends'}
+              </dd>
+            </div>
+
+            <hr class="border-gray-100 dark:border-gray-700" />
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Time Used Today</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.timeSpentSeconds)}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="flex gap-3">
+          <button
+            onclick={closeTab}
+            class="flex-1 px-4 py-3 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg font-medium hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors cursor-pointer"
+          >
+            Close Tab
+          </button>
+          <button
+            onclick={openDashboard}
+            class="flex-1 px-4 py-3 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+          >
+            Dashboard
+          </button>
+        </div>
+      {:else if stats.blockReason === 'schedule'}
         <!-- Scheduled block -->
         <div class="text-center mb-8">
           <div class="inline-flex items-center justify-center w-16 h-16 bg-red-100 dark:bg-red-900/40 rounded-full mb-4">
@@ -253,7 +313,7 @@ function openDashboard(): void {
         </div>
 
         <div class="flex gap-3">
-          {#if continueUrl && sawScheduleBlock}
+          {#if continueUrl && sawTemporaryBlock}
             <a
               href={continueUrl}
               rel="noopener noreferrer"

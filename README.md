@@ -24,6 +24,7 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 - **Site rules** -- limit a whole site, a `www` host only, every subdomain, or a URL path prefix (see below)
 - **Day-of-week overrides** -- set different limits for weekdays vs. weekends (or any individual day)
 - **Blocked hours** -- per-site scheduled blocks (for example weekdays 09:00-17:00) that apply regardless of remaining time
+- **Focus mode** -- block every enabled tracked site for 15-240 minutes with one click
 - **Configurable reset times** -- choose when each domain's daily counter resets
 - **Pause functionality** -- pause tracking with a configurable daily pause allowance
 - **Grace period** -- a final warning window before hard-blocking a domain
@@ -92,6 +93,29 @@ Unlike a reached daily limit, entering a blocked window is immediate -- there is
 no grace period. When the window ends the site becomes available again (subject
 to its daily limit), and the blocked page offers a "Continue to site" link back
 to where you were.
+
+### Focus mode
+
+The popup's Focus section blocks every enabled tracked site at once. Pick 25,
+50 or 90 minutes, or enter any custom duration from 15 to 240 minutes.
+
+While focus mode is active:
+
+- Every enabled site is blocked, even one with time left on its daily limit,
+  and browsing is not tracked, so focus time never eats into a limit.
+- The toolbar badge shows the remaining whole minutes on a purple background.
+- The blocked page says focus mode is on, shows the end time and the rule, and
+  offers a "Continue to site" link once focus ends.
+
+Starting a second session while one is running extends it and never shortens
+it; "Extend +25m" adds 25 minutes on top of the current end time. A daily
+limit or a blocked-hours window still takes precedence on the blocked page,
+since those blocks persist after focus ends.
+
+Ending early takes friction: press **End early** and wait through the
+15-second countdown. **Cancel** aborts it, and closing the popup aborts it too.
+The session survives event-page restarts, and **importing a backup does not
+cancel an active focus session**.
 
 ## Tech Stack
 
@@ -174,6 +198,7 @@ timewarden/
     │   ├── constants.ts       # Defaults, limits, alarm prefixes
     │   ├── utils.ts           # Time formatting, date helpers
     │   ├── schedule.ts        # Blocked-hours window resolution (DST-safe)
+    │   ├── focus.ts          # Focus-mode duration and countdown helpers
     │   ├── domain-matcher.ts  # Site rule patterns and most-specific matching
     │   ├── messaging.ts       # Typed message helpers
     │   └── theme.ts           # Dark mode management
@@ -184,6 +209,8 @@ timewarden/
     │   ├── timer-engine.ts    # Core tracking state machine
     │   ├── reset-manager.ts   # Per-domain reset scheduling
     │   ├── schedule-manager.ts # Blocked-hours boundary alarms
+    │   ├── focus-manager.ts   # Global focus sessions (start/end/restore)
+    │   ├── focus-state.ts     # In-memory focus session shared by modules
     │   ├── notification-manager.ts
     │   └── block-manager.ts   # Grace period + blocking
     ├── entrypoints/           # HTML entry points for each UI page
@@ -203,6 +230,7 @@ The background service worker is split into six focused modules:
 - **Reset Manager** -- schedules per-domain daily resets using `browser.alarms`
 - **Notification Manager** -- dispatches browser notifications based on configurable rules
 - **Block Manager** -- handles grace periods, blocks domains, and intercepts navigation
+- **Focus Manager** -- starts, extends, restores and ends global focus sessions
 
 UI pages communicate with the background via typed messages (`browser.runtime.sendMessage`). The popup polls for live status updates every second.
 

@@ -1,15 +1,17 @@
 <script lang="ts">
 import { onDestroy, onMount } from 'svelte';
 import { matchRule } from '$lib/domain-matcher';
-import { getAllStatus, getSettings, togglePause } from '$lib/messaging';
+import { getAllStatus, getFocusState, getSettings, togglePause } from '$lib/messaging';
 import { initTheme } from '$lib/theme';
-import type { PauseToggleResponse, StatusResponse } from '$lib/types';
+import type { FocusStateResponse, PauseToggleResponse, StatusResponse } from '$lib/types';
 import DomainList from './components/DomainList.svelte';
 import DomainStatus from './components/DomainStatus.svelte';
+import FocusControl from './components/FocusControl.svelte';
 
 let allStatuses: StatusResponse[] = $state([]);
 let currentDomain: string | null = $state(null);
 let currentStatus: StatusResponse | null = $state(null);
+let focus = $state<FocusStateResponse>({ active: false, endsAt: null });
 let loading = $state(true);
 let error: string | null = $state(null);
 
@@ -36,12 +38,14 @@ async function detectCurrentTabUrl(): Promise<string | null> {
 }
 
 /**
- * Fetch all domain statuses and match against current tab.
+ * Fetch all domain statuses and the focus session, and match against the
+ * current tab.
  */
 async function refresh(): Promise<void> {
     try {
-        const statuses = await getAllStatus();
+        const [statuses, focusState] = await Promise.all([getAllStatus(), getFocusState()]);
         allStatuses = statuses;
+        focus = focusState;
 
         // Find status for the current domain
         if (currentDomain) {
@@ -102,8 +106,9 @@ onMount(async () => {
         const url = await detectCurrentTabUrl();
 
         // Fetch statuses to know which site rules are tracked
-        const statuses = await getAllStatus();
+        const [statuses, focusState] = await Promise.all([getAllStatus(), getFocusState()]);
         allStatuses = statuses;
+        focus = focusState;
 
         // Match the current tab against tracked site rules using the same
         // most-specific-first rules as the background tracker.
@@ -190,6 +195,9 @@ onDestroy(() => {
       </button>
     </div>
   {:else}
+    <!-- Focus mode -->
+    <FocusControl {focus} onchange={refresh} />
+
     <!-- Current domain section -->
     {#if currentStatus}
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
@@ -203,6 +211,16 @@ onDestroy(() => {
                   : 'Blocked (scheduled)'}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">Blocked hours for this site</div>
+            </div>
+          {:else if currentStatus.blockReason === 'focus'}
+            <div class="text-center py-2">
+              <div class="text-sm font-medium text-gray-900 dark:text-gray-100">{currentStatus.domain}</div>
+              <div class="text-lg font-bold text-violet-700 dark:text-violet-300 mt-1" role="alert">
+                {formatBlockedUntil(currentStatus.blockedUntil)
+                  ? `Blocked until ${formatBlockedUntil(currentStatus.blockedUntil)} (focus)`
+                  : 'Blocked (focus)'}
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">Focus mode is on</div>
             </div>
           {:else}
             <div class="text-center py-2">

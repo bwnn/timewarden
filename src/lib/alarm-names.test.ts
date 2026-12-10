@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
     domainForAlarm,
     domainForScheduleAlarm,
+    FOCUS_END_ALARM,
+    isFocusEndAlarm,
     isScheduleAlarm,
     notifyRuleAlarmName,
     parseNotifyRuleAlarmName,
@@ -52,6 +54,16 @@ describe('schedule alarms', () => {
         expect(isScheduleAlarm('reset-example.com')).toBe(false);
         expect(domainForScheduleAlarm('reset-example.com')).toBeNull();
         expect(domainForScheduleAlarm('schedule-')).toBeNull();
+    });
+});
+
+describe('focus alarm', () => {
+    it('recognizes the focus-end alarm only', () => {
+        expect(FOCUS_END_ALARM).toBe('focus-end');
+        expect(isFocusEndAlarm('focus-end')).toBe(true);
+        expect(isFocusEndAlarm('focus-end-example.com')).toBe(false);
+        expect(isFocusEndAlarm('grace-end-example.com')).toBe(false);
+        expect(domainForAlarm(FOCUS_END_ALARM)).toBeNull();
     });
 });
 

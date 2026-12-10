@@ -22,6 +22,7 @@ import { findBlockingRule, matchingRules } from '$lib/domain-matcher';
 import { isInBlockWindow } from '$lib/schedule';
 import type { BlockReason, PersistedGraceState } from '$lib/types';
 import { getCurrentPeriodDate, getNextResetDate } from '$lib/utils';
+import { getActiveFocus } from './focus-state';
 import { notifyGracePeriodStarting } from './notification-manager';
 import { normalizePersistedGrace, shouldRedirectForGrace } from './runtime-state';
 import {
@@ -86,11 +87,12 @@ export interface RuleBlockState {
 /**
  * Resolve whether a single rule is blocked right now.
  *
- * Combines the daily limit block (`usage.blocked`) with the rule's blocked
- * hours. When both apply the limit wins, matching the blocked page's "Time's
- * Up" view. Returns null when the rule is missing, disabled, or not blocked.
- * Grace periods are handled by the caller: grace only shields a limit block,
- * never a scheduled one.
+ * Combines the daily limit block (`usage.blocked`), the rule's blocked hours
+ * and the global focus session. Priority is `limit` > `schedule` > `focus`,
+ * matching the blocked page's "Time's Up" view when several apply. Returns
+ * null when the rule is missing, disabled, or not blocked. Grace periods are
+ * handled by the caller: grace only shields a limit block, never a scheduled
+ * or focus block.
  */
 export async function getRuleBlockState(
     rule: string,
@@ -113,6 +115,12 @@ export async function getRuleBlockState(
     const window = isInBlockWindow(config.blockSchedules ?? [], now);
     if (window.active) {
         return { reason: 'schedule', until: window.endsAt.toISOString() };
+    }
+
+    // Focus mode blocks every enabled rule, so it is the last reason checked.
+    const focus = getActiveFocus();
+    if (focus && now.getTime() < focus.endsAt) {
+        return { reason: 'focus', until: new Date(focus.endsAt).toISOString() };
     }
 
     return null;
@@ -389,17 +397,17 @@ export async function checkNavigationBlock(_tabId: number, url: string): Promise
 
     // Resolve each matching rule's blocked state. A rule in its own grace
     // period is not blocked, but it does not shield the URL from another
-    // matching rule that is blocked — and grace never shields a scheduled
-    // block, only the rule's own limit block.
+    // matching rule that is blocked — and grace never shields a scheduled or
+    // focus block, only the rule's own limit block.
     const blockedByRule = new Map<string, boolean>();
     for (const rule of matches) {
         const state = await getRuleBlockState(rule, now);
         if (!state) {
             blockedByRule.set(rule, false);
-        } else if (state.reason === 'schedule') {
-            blockedByRule.set(rule, true);
-        } else {
+        } else if (state.reason === 'limit') {
             blockedByRule.set(rule, !isDomainInGracePeriod(rule));
+        } else {
+            blockedByRule.set(rule, true);
         }
     }
 
@@ -439,10 +447,12 @@ export function handleNavigationCheck(
 /**
  * Enforce existing blocks on startup.
  * Check all open tabs against blocked domains and redirect any matches.
+ * `getRuleBlockState` covers all three reasons, so an active focus session
+ * redirects every enabled site here as well.
  */
 export async function enforceExistingBlocks(): Promise<void> {
-    // Collect every rule that is blocked right now — daily limit or blocked
-    // hours — and redirect its tabs.
+    // Collect every rule that is blocked right now — daily limit, blocked
+    // hours or focus mode — and redirect its tabs.
     const configs = await getDomainConfigs();
     const now = new Date();
     const blockedRules: string[] = [];

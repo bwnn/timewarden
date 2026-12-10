@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PersistedPauseState } from '$lib/types';
 import {
     chargeablePauseSeconds,
+    normalizeFocusState,
     normalizePersistedGrace,
     resolveRestoredPause,
     shouldRedirectForGrace,
@@ -116,5 +117,36 @@ describe('normalizePersistedGrace', () => {
         expect(normalizePersistedGrace(null).size).toBe(0);
         expect(normalizePersistedGrace([1, 2, 3]).size).toBe(0);
         expect(normalizePersistedGrace('nope').size).toBe(0);
+    });
+});
+
+describe('normalizeFocusState', () => {
+    it('keeps a valid session', () => {
+        expect(normalizeFocusState({ startedAt: 1_000, endsAt: 61_000 })).toEqual({
+            startedAt: 1_000,
+            endsAt: 61_000,
+        });
+    });
+
+    it('drops sessions with missing or non-finite timestamps', () => {
+        expect(normalizeFocusState({ startedAt: 1_000 })).toBeNull();
+        expect(normalizeFocusState({ endsAt: 61_000 })).toBeNull();
+        expect(normalizeFocusState({ startedAt: Number.NaN, endsAt: 61_000 })).toBeNull();
+        expect(
+            normalizeFocusState({ startedAt: 1_000, endsAt: Number.POSITIVE_INFINITY }),
+        ).toBeNull();
+        expect(normalizeFocusState({ startedAt: '1000', endsAt: '2000' })).toBeNull();
+    });
+
+    it('drops empty or backwards intervals', () => {
+        expect(normalizeFocusState({ startedAt: 5_000, endsAt: 5_000 })).toBeNull();
+        expect(normalizeFocusState({ startedAt: 5_000, endsAt: 4_000 })).toBeNull();
+    });
+
+    it('tolerates a missing or corrupt record', () => {
+        expect(normalizeFocusState(undefined)).toBeNull();
+        expect(normalizeFocusState(null)).toBeNull();
+        expect(normalizeFocusState([1, 2, 3])).toBeNull();
+        expect(normalizeFocusState('nope')).toBeNull();
     });
 });

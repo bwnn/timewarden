@@ -10,6 +10,7 @@ import type {
     BlockedStatusResponse,
     DailyUsage,
     DomainConfig,
+    FocusStateResponse,
     GlobalSettings,
     Message,
     PauseToggleResponse,
@@ -27,6 +28,7 @@ export type MessageResponse =
     | DashboardData
     | BackupFile
     | ImportDataResult
+    | FocusStateResponse
     | { success: boolean; error?: string };
 
 export interface DashboardData {
@@ -118,4 +120,23 @@ export async function importData(
     includeUsage: boolean,
 ): Promise<ImportDataResult> {
     return sendMessage<ImportDataResult>({ type: 'IMPORT_DATA', backupJson, includeUsage });
+}
+
+// ============================================================
+// Focus mode
+// ============================================================
+
+/** Start (or extend) a focus session; the background clamps the duration. */
+export async function startFocus(minutes: number): Promise<FocusStateResponse> {
+    return sendMessage<FocusStateResponse>({ type: 'START_FOCUS', minutes });
+}
+
+/** End a focus session early. */
+export async function endFocus(): Promise<{ success: boolean }> {
+    return sendMessage<{ success: boolean }>({ type: 'END_FOCUS' });
+}
+
+/** Read the current focus session, if any. */
+export async function getFocusState(): Promise<FocusStateResponse> {
+    return sendMessage<FocusStateResponse>({ type: 'GET_FOCUS_STATE' });
 }
