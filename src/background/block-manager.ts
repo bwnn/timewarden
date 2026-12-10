@@ -189,7 +189,7 @@ export async function checkNavigationBlock(_tabId: number, url: string): Promise
 
     // Check if domain is blocked
     const config = await getDomainConfig(domain);
-    if (!config || !config.enabled) return null;
+    if (!config?.enabled) return null;
 
     const settings = await getGlobalSettings();
     const { usage } = await getOrCreateDomainUsage(config, settings);

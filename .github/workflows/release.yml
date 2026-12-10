@@ -1,56 +1,71 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
+    push:
+        tags:
+            - "v*"
 
 permissions:
-  contents: write
+    contents: write
 
 jobs:
-  build-and-release:
-    runs-on: ubuntu-latest
+    build-and-release:
+        runs-on: ubuntu-latest
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v6
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
+            - name: Install pnpm
+              uses: pnpm/action-setup@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: pnpm
+            - name: Setup Node.js
+              uses: actions/setup-node@v6
+              with:
+                  node-version-file: .node-version
+                  cache: pnpm
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
 
-      - name: Build extension
-        run: pnpm run build
+            - name: Lint
+              run: pnpm run lint
 
-      # ── Firefox (signed) ───────────────────────────────────────
-      - name: "Sign: Firefox"
-        run: |
-          pnpm exec web-ext sign \
-            --source-dir dist \
-            --artifacts-dir web-ext-artifacts \
-            --channel unlisted \
-            --api-key "$AMO_JWT_ISSUER" \
-            --api-secret "$AMO_JWT_SECRET"
-        env:
-          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+            - name: Typecheck
+              run: pnpm run typecheck
 
-      # ── Add new browsers here ─────────────────────────────────
-      # - name: "Bundle: Chrome"
-      #   run: pnpm run bundle:chrome
+            - name: Svelte check
+              run: pnpm run svelte-check
 
-      # ── Release ────────────────────────────────────────────────
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: web-ext-artifacts/*
-          generate_release_notes: true
+            - name: Test
+              run: pnpm test
+
+            - name: Build extension
+              run: pnpm run build
+
+            - name: Lint extension
+              run: pnpm run lint:ext
+
+            # ── Firefox (signed) ───────────────────────────────────────
+            - name: "Sign: Firefox"
+              run: |
+                  pnpm exec web-ext sign \
+                    --source-dir dist \
+                    --artifacts-dir web-ext-artifacts \
+                    --channel unlisted \
+                    --api-key "$AMO_JWT_ISSUER" \
+                    --api-secret "$AMO_JWT_SECRET"
+              env:
+                  AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+                  AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+
+            # ── Add new browsers here ─────────────────────────────────
+            # - name: "Bundle: Chrome"
+            #   run: pnpm run bundle:chrome
+
+            # ── Release ────────────────────────────────────────────────
+            - name: Create GitHub Release
+              uses: softprops/action-gh-release@v2
+              with:
+                  files: web-ext-artifacts/*
+                  generate_release_notes: true
