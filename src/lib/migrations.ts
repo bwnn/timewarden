@@ -11,7 +11,7 @@
  */
 
 /** Schema version written by this build. */
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 /** Upgrade a raw storage object from one version to the next. */
 export type MigrationStep = (data: unknown) => unknown;
@@ -19,8 +19,50 @@ export type MigrationStep = (data: unknown) => unknown;
 /** Map of "version N" -> step that upgrades data to version N + 1. */
 export type MigrationTable = Record<number, MigrationStep>;
 
-/** Registered migrations. Empty until the storage shape changes. */
-export const MIGRATIONS: MigrationTable = {};
+/** Registered migrations, keyed by the version they upgrade from. */
+export const MIGRATIONS: MigrationTable = {
+    /**
+     * Version 1 -> 2: add the optional pause-friction controls.
+     *
+     * Defaults are placed before the existing properties so values already
+     * present win; non-object entries are passed through untouched.
+     */
+    1: (data) => {
+        if (!isRecord(data)) return data;
+
+        const migrated: Record<string, unknown> = { ...data };
+
+        if (Array.isArray(data.domains)) {
+            migrated.domains = data.domains.map((domain) => {
+                if (!isRecord(domain)) return domain;
+                return {
+                    pauseDelaySeconds: 0,
+                    maxPausesPerPeriod: 0,
+                    ...domain,
+                };
+            });
+        }
+
+        if (Array.isArray(data.usage)) {
+            migrated.usage = data.usage.map((day) => {
+                if (!isRecord(day) || !Array.isArray(day.domains)) return day;
+                return {
+                    ...day,
+                    domains: day.domains.map((usage) => {
+                        if (!isRecord(usage)) return usage;
+                        return { pauseCount: 0, ...usage };
+                    }),
+                };
+            });
+        }
+
+        return migrated;
+    },
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /**
  * Apply migrations in order until `targetVersion` (current version by

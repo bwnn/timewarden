@@ -12,6 +12,7 @@ import type {
     DomainConfig,
     GlobalSettings,
     Message,
+    PauseToggleResponse,
     StatusResponse,
 } from './types';
 
@@ -80,8 +81,8 @@ export async function getAllStatus(): Promise<StatusResponse[]> {
     return sendMessage<StatusResponse[]>({ type: 'GET_ALL_STATUS' });
 }
 
-export async function togglePause(domain: string): Promise<{ success: boolean }> {
-    return sendMessage<{ success: boolean }>({ type: 'TOGGLE_PAUSE', domain });
+export async function togglePause(domain: string): Promise<PauseToggleResponse> {
+    return sendMessage<PauseToggleResponse>({ type: 'TOGGLE_PAUSE', domain });
 }
 
 export async function getDashboardData(range: '7d' | '14d' | '30d'): Promise<DashboardData> {

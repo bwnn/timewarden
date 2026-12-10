@@ -32,6 +32,24 @@ export const DEFAULT_STORAGE: StorageSchema = {
 /** Default pause allowance in seconds for new domains (5 minutes) */
 export const DEFAULT_PAUSE_ALLOWANCE_SECONDS = 300;
 
+/** Default pause delay in seconds for new domains (0 = off) */
+export const DEFAULT_PAUSE_DELAY_SECONDS = 0;
+
+/** Default max pauses per period for new domains (0 = unlimited) */
+export const DEFAULT_MAX_PAUSES_PER_PERIOD = 0;
+
+/** Minimum configurable pause delay in seconds (when enabled) */
+export const MIN_PAUSE_DELAY_SECONDS = 5;
+
+/** Maximum configurable pause delay in seconds */
+export const MAX_PAUSE_DELAY_SECONDS = 60;
+
+/** Maximum configurable pauses per period */
+export const MAX_PAUSES_PER_PERIOD = 20;
+
+/** Pause delay choices offered in settings, in seconds */
+export const PAUSE_DELAY_OPTIONS = [0, 5, 10, 15, 30, 60] as const;
+
 /** Default daily limit in seconds for new domains (1 hour) */
 export const DEFAULT_DAILY_LIMIT_SECONDS = 3600;
 

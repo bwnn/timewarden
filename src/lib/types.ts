@@ -50,6 +50,10 @@ export interface DomainConfig {
     createdAt: string;
     /** Max pause seconds per day (default: 300) */
     pauseAllowanceSeconds: number;
+    /** Seconds to wait before a pause starts (0 = no delay, otherwise 5-60) */
+    pauseDelaySeconds: number;
+    /** Max pauses that can be started per period (0 = unlimited, otherwise 1-20) */
+    maxPausesPerPeriod: number;
     /** Domain-level default reset time, "HH:MM" (null = use global) */
     resetTime: string | null;
     /** Per-day config overrides */
@@ -86,6 +90,8 @@ export interface DomainUsage {
     sessions: Session[];
     /** Total paused time in seconds */
     pausedSeconds: number;
+    /** Number of pauses started in this period */
+    pauseCount: number;
     /** IMMUTABLE snapshot of the limit for this period in seconds */
     limitSeconds: number;
     /** IMMUTABLE snapshot of the reset time for this period */
@@ -252,4 +258,27 @@ export interface StatusResponse {
     isInGracePeriod: boolean;
     /** Seconds remaining in the grace period (0 if not in grace) */
     graceRemainingSeconds: number;
+    /** Seconds to wait before a pause starts (0 = instant) */
+    pauseDelaySeconds: number;
+    /** Pauses started in this period */
+    pausesUsed: number;
+    /** Configured pause cap for this period (0 = unlimited) */
+    maxPauses: number;
+}
+
+/** Why a pause could not be started. */
+export type PauseRefusalReason =
+    | 'disabled'
+    | 'blocked'
+    | 'no-allowance'
+    | 'grace-period'
+    | 'cap-reached';
+
+/** Response from a TOGGLE_PAUSE message. */
+export interface PauseToggleResponse {
+    success: boolean;
+    isPaused: boolean;
+    pauseRemainingSeconds: number;
+    /** Present when `success` is false. */
+    reason?: PauseRefusalReason;
 }

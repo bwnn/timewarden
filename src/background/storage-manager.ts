@@ -392,6 +392,7 @@ async function getOrCreateDomainUsageImpl(
             visitCount: 0,
             sessions: [],
             pausedSeconds: 0,
+            pauseCount: 0,
             limitSeconds: effectiveLimit,
             resetTime: effectiveResetTime,
             notifications: {},

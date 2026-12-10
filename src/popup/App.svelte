@@ -3,7 +3,7 @@ import { onDestroy, onMount } from 'svelte';
 import { matchRule } from '$lib/domain-matcher';
 import { getAllStatus, getSettings, togglePause } from '$lib/messaging';
 import { initTheme } from '$lib/theme';
-import type { StatusResponse } from '$lib/types';
+import type { PauseToggleResponse, StatusResponse } from '$lib/types';
 import DomainList from './components/DomainList.svelte';
 import DomainStatus from './components/DomainStatus.svelte';
 
@@ -57,14 +57,16 @@ async function refresh(): Promise<void> {
     }
 }
 
-async function handlePause(): Promise<void> {
-    if (!currentDomain) return;
+async function handlePause(): Promise<PauseToggleResponse | null> {
+    if (!currentDomain) return null;
     try {
-        await togglePause(currentDomain);
+        const result = await togglePause(currentDomain);
         // Refresh immediately to show updated state
         await refresh();
+        return result;
     } catch (err) {
         console.error('[TimeWarden Popup] Pause toggle failed:', err);
+        return null;
     }
 }
 

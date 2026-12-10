@@ -16,7 +16,13 @@
 
 import { notifyRuleAlarmName, parseNotifyRuleAlarmName } from '$lib/alarm-names';
 import { ALARM_PREFIX, ALARM_RULE_SEPARATOR } from '$lib/constants';
-import type { NotificationRule, PersistedPauseState, StatusResponse } from '$lib/types';
+import { canStartPause } from '$lib/pause';
+import type {
+    NotificationRule,
+    PauseToggleResponse,
+    PersistedPauseState,
+    StatusResponse,
+} from '$lib/types';
 import {
     formatBadgeText,
     getCurrentPeriodDate,
@@ -553,6 +559,9 @@ export async function getStatusForDomain(domain: string): Promise<StatusResponse
         trackingReason: tracking?.reason ?? null,
         isInGracePeriod: isDomainInGracePeriod(domain),
         graceRemainingSeconds: getGraceRemainingSeconds(domain),
+        pauseDelaySeconds: config.pauseDelaySeconds,
+        pausesUsed: usage?.pauseCount ?? 0,
+        maxPauses: config.maxPausesPerPeriod,
     };
 }
 
@@ -589,6 +598,9 @@ function defaultStatusResponse(domain: string): StatusResponse {
         trackingReason: null,
         isInGracePeriod: false,
         graceRemainingSeconds: 0,
+        pauseDelaySeconds: 0,
+        pausesUsed: 0,
+        maxPauses: 0,
     };
 }
 
@@ -748,27 +760,34 @@ export async function stopAllTracking(): Promise<void> {
  * - Clears pause-end alarm
  * - Triggers reevaluation to restart tracking if applicable
  */
-export async function togglePause(domain: string): Promise<{
-    success: boolean;
-    isPaused: boolean;
-    pauseRemainingSeconds: number;
-}> {
+export async function togglePause(domain: string): Promise<PauseToggleResponse> {
     const config = await getDomainConfig(domain);
     if (!config?.enabled) {
-        return { success: false, isPaused: false, pauseRemainingSeconds: 0 };
+        return {
+            success: false,
+            isPaused: false,
+            pauseRemainingSeconds: 0,
+            reason: 'disabled',
+        };
     }
 
     const settings = await getGlobalSettings();
     const date = getCurrentPeriodDate(config, settings.resetTime);
     const usage = await getDomainUsage(domain, date);
 
-    // Can't pause a blocked domain
-    if (usage?.blocked) {
-        return { success: false, isPaused: false, pauseRemainingSeconds: 0 };
-    }
-
     const pausedSecondsUsed = usage?.pausedSeconds ?? 0;
     const allowanceSeconds = config.pauseAllowanceSeconds;
+    const remainingAllowance = Math.max(0, allowanceSeconds - pausedSecondsUsed);
+
+    // Can't pause a blocked domain
+    if (usage?.blocked) {
+        return {
+            success: false,
+            isPaused: false,
+            pauseRemainingSeconds: Math.floor(remainingAllowance),
+            reason: 'blocked',
+        };
+    }
 
     const pauseState = pausedDomains.get(domain);
 
@@ -800,51 +819,82 @@ export async function togglePause(domain: string): Promise<{
             isPaused: false,
             pauseRemainingSeconds: Math.floor(remaining),
         };
-    } else {
-        // Not paused → PAUSE
-        const remainingAllowance = allowanceSeconds - pausedSecondsUsed;
-        if (remainingAllowance <= 0) {
-            // No pause allowance left
-            return { success: false, isPaused: false, pauseRemainingSeconds: 0 };
-        }
+    }
 
-        // Stop tracking first (accumulates elapsed to storage)
-        const tracking = activeTracking.get(domain);
-        if (tracking?.startedAt) {
-            await stopTracking(domain);
-            // Stopping may have hit the limit and started grace — pausing then
-            // would be meaningless, and the domain is about to be blocked.
-            if (isDomainInGracePeriod(domain)) {
-                return { success: false, isPaused: false, pauseRemainingSeconds: 0 };
-            }
-        }
-
-        // Record pause state (in memory and in storage.local so it survives
-        // an event-page unload)
-        const newPauseState: PersistedPauseState = {
-            pausedAt: Date.now(),
-            previousPausedSeconds: pausedSecondsUsed,
-            allowanceSeconds,
-            periodDate: date,
-        };
-        pausedDomains.set(domain, newPauseState);
-        await setPersistedPauseState(domain, newPauseState);
-
-        // Schedule alarm for when allowance runs out
-        browser.alarms.create(`${PAUSE_ALARM_PREFIX}${domain}`, {
-            when: newPauseState.pausedAt + remainingAllowance * 1000,
-        });
-
-        console.log(
-            `[TimeWarden] Paused ${domain} (${remainingAllowance.toFixed(0)}s allowance remaining)`,
-        );
-
+    // Not paused → PAUSE
+    const pauseCount = usage?.pauseCount ?? 0;
+    if (!canStartPause(pauseCount, config.maxPausesPerPeriod)) {
         return {
-            success: true,
-            isPaused: true,
+            success: false,
+            isPaused: false,
             pauseRemainingSeconds: Math.floor(remainingAllowance),
+            reason: 'cap-reached',
         };
     }
+
+    if (remainingAllowance <= 0) {
+        // No pause allowance left
+        return {
+            success: false,
+            isPaused: false,
+            pauseRemainingSeconds: 0,
+            reason: 'no-allowance',
+        };
+    }
+
+    // Stop tracking first (accumulates elapsed to storage)
+    const tracking = activeTracking.get(domain);
+    if (tracking?.startedAt) {
+        await stopTracking(domain);
+        // Stopping may have hit the limit and started grace — pausing then
+        // would be meaningless, and the domain is about to be blocked.
+        if (isDomainInGracePeriod(domain)) {
+            return {
+                success: false,
+                isPaused: false,
+                pauseRemainingSeconds: 0,
+                reason: 'grace-period',
+            };
+        }
+    }
+
+    // First pause of a period may need the usage entry to exist so the
+    // pause can be counted against it.
+    if (!usage) {
+        await getOrCreateDomainUsage(config, settings);
+    }
+
+    // Record pause state (in memory and in storage.local so it survives
+    // an event-page unload)
+    const newPauseState: PersistedPauseState = {
+        pausedAt: Date.now(),
+        previousPausedSeconds: pausedSecondsUsed,
+        allowanceSeconds,
+        periodDate: date,
+    };
+    pausedDomains.set(domain, newPauseState);
+    await setPersistedPauseState(domain, newPauseState);
+
+    // Count the pause start in the same storage update that starts the pause.
+    await updateDomainUsage(domain, date, (u) => {
+        u.pauseCount += 1;
+        return u;
+    });
+
+    // Schedule alarm for when allowance runs out
+    browser.alarms.create(`${PAUSE_ALARM_PREFIX}${domain}`, {
+        when: newPauseState.pausedAt + remainingAllowance * 1000,
+    });
+
+    console.log(
+        `[TimeWarden] Paused ${domain} (${remainingAllowance.toFixed(0)}s allowance remaining)`,
+    );
+
+    return {
+        success: true,
+        isPaused: true,
+        pauseRemainingSeconds: Math.floor(remainingAllowance),
+    };
 }
 
 /**

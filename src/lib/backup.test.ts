@@ -47,6 +47,7 @@ function makeDomainUsage(overrides: Record<string, unknown> = {}) {
             },
         ],
         pausedSeconds: 0,
+        pauseCount: 0,
         limitSeconds: 1800,
         resetTime: '04:00',
         notifications: {},
@@ -391,6 +392,88 @@ describe('parseBackup', () => {
             );
         });
     });
+
+    describe('pause friction fields', () => {
+        it('defaults the new fields when they are missing from a v2 backup', () => {
+            const backup = parseOk(makeBackup({ schemaVersion: 2 }));
+
+            expect(backup.data.domains[0].pauseDelaySeconds).toBe(0);
+            expect(backup.data.domains[0].maxPausesPerPeriod).toBe(0);
+            expect(backup.data.usage[0].domains[0].pauseCount).toBe(0);
+        });
+
+        it('adds the new fields when migrating a v1 backup', () => {
+            const backup = parseOk(makeBackup());
+
+            expect(backup.schemaVersion).toBe(1);
+            expect(backup.data.domains[0].pauseDelaySeconds).toBe(0);
+            expect(backup.data.domains[0].maxPausesPerPeriod).toBe(0);
+            expect(backup.data.usage[0].domains[0].pauseCount).toBe(0);
+        });
+
+        it('accepts valid pause-friction values', () => {
+            const backup = parseOk(
+                makeBackup({
+                    schemaVersion: 2,
+                    data: {
+                        ...makeBackup().data,
+                        domains: [makeDomain({ pauseDelaySeconds: 10, maxPausesPerPeriod: 3 })],
+                        usage: [
+                            {
+                                date: '2026-01-31',
+                                domains: [makeDomainUsage({ pauseCount: 2 })],
+                            },
+                        ],
+                    },
+                }),
+            );
+
+            expect(backup.data.domains[0].pauseDelaySeconds).toBe(10);
+            expect(backup.data.domains[0].maxPausesPerPeriod).toBe(3);
+            expect(backup.data.usage[0].domains[0].pauseCount).toBe(2);
+        });
+
+        it.each([1, 3, 4, 61])('rejects pause delay %i seconds', (pauseDelaySeconds) => {
+            const backup = makeBackup({ schemaVersion: 2 });
+            const data = {
+                ...backup.data,
+                domains: [makeDomain({ pauseDelaySeconds })],
+            };
+
+            expect(parseError({ ...backup, data })).toContain(
+                'pause delay must be 0 (off) or between 5 and 60 seconds',
+            );
+        });
+
+        it.each([-1, 21, 2.5])('rejects max pauses per period %d', (maxPausesPerPeriod) => {
+            const backup = makeBackup({ schemaVersion: 2 });
+            const data = {
+                ...backup.data,
+                domains: [makeDomain({ maxPausesPerPeriod })],
+            };
+
+            expect(parseError({ ...backup, data })).toContain(
+                'max pauses per period must be between 0 and 20',
+            );
+        });
+
+        it.each([-1, 1.5])('rejects pause count %j', (pauseCount) => {
+            const backup = makeBackup({ schemaVersion: 2 });
+            const data = {
+                ...backup.data,
+                usage: [
+                    {
+                        date: '2026-01-31',
+                        domains: [makeDomainUsage({ pauseCount })],
+                    },
+                ],
+            };
+
+            expect(parseError({ ...backup, data })).toContain(
+                'pause count must be a whole number of 0 or more',
+            );
+        });
+    });
 });
 
 describe('summarizeBackup', () => {
@@ -416,7 +499,7 @@ describe('buildBackup', () => {
 
         const backup = buildBackup(storage, '1.2.3', new Date('2026-03-01T00:00:00.000Z'));
 
-        expect(backup.schemaVersion).toBe(1);
+        expect(backup.schemaVersion).toBe(2);
         expect(backup.exportedAt).toBe('2026-03-01T00:00:00.000Z');
         expect(backup.extensionVersion).toBe('1.2.3');
         expect('runtimeState' in backup.data).toBe(false);
@@ -434,6 +517,7 @@ describe('mergeImportedUsage', () => {
                     visitCount: 1,
                     sessions: [],
                     pausedSeconds: 0,
+                    pauseCount: 0,
                     limitSeconds: 1800,
                     resetTime: '04:00',
                     notifications: {},

@@ -40,19 +40,21 @@ afterEach(() => {
 });
 
 describe('runStorageMigrations', () => {
-    it('stamps schema version 1 on unversioned data without touching it', async () => {
+    it('stamps the current schema version on unversioned data and adds defaults', async () => {
         storageData.domains = [{ domain: 'example.com' }];
         storageData.settings = { resetTime: '00:00' };
 
         await runStorageMigrations();
 
-        expect(storageData[SCHEMA_VERSION_KEY]).toBe(1);
-        expect(storageData.domains).toEqual([{ domain: 'example.com' }]);
+        expect(storageData[SCHEMA_VERSION_KEY]).toBe(2);
+        expect(storageData.domains).toEqual([
+            { domain: 'example.com', pauseDelaySeconds: 0, maxPausesPerPeriod: 0 },
+        ]);
         expect(setCalls).toBe(1);
     });
 
     it('does not write when the stored version is already current', async () => {
-        storageData[SCHEMA_VERSION_KEY] = 1;
+        storageData[SCHEMA_VERSION_KEY] = 2;
         storageData.domains = [];
 
         await runStorageMigrations();
@@ -71,7 +73,7 @@ describe('runStorageMigrations', () => {
 
         await runStorageMigrations();
 
-        expect(storageData[SCHEMA_VERSION_KEY]).toBe(1);
+        expect(storageData[SCHEMA_VERSION_KEY]).toBe(2);
         expect(storageData.migrated).toBe(true);
         expect(setCalls).toBe(1);
     });
