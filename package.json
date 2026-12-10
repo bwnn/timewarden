@@ -15,16 +15,18 @@
     },
     "scripts": {
         "dev": "vite build --watch",
+        "dev:firefox": "node scripts/dev-firefox.mjs",
         "build": "vite build",
         "typecheck": "tsc --noEmit",
         "svelte-check": "svelte-check",
         "lint": "biome check",
-        "lint:fix": "biome check --fix",
+        "lint:fix": "biome check --write",
         "lint:ext": "web-ext lint --source-dir dist",
         "format": "biome format --write",
         "test": "vitest run",
         "test:watch": "vitest",
-        "check": "biome check --fix && tsc --noEmit && svelte-check && pnpm test",
+        "check": "biome check && tsc --noEmit && svelte-check && vitest run",
+        "fix": "biome check --write",
         "bundle:firefox": "pnpm run build && web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest"
     },
     "devDependencies": {
