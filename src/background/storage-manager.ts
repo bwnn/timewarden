@@ -20,6 +20,7 @@ import type {
     PersistedGraceState,
     PersistedPauseState,
     RuntimeState,
+    SiteGroup,
     StorageSchema,
 } from '$lib/types';
 import {
@@ -44,6 +45,7 @@ export async function loadStorage(): Promise<StorageSchema> {
             'domains',
             'usage',
             'settings',
+            'groups',
             'runtimeState',
         ]);
 
@@ -55,6 +57,10 @@ export async function loadStorage(): Promise<StorageSchema> {
         const usage = Array.isArray(result.usage)
             ? (result.usage as StorageSchema['usage'])
             : [...DEFAULT_STORAGE.usage];
+
+        const groups = Array.isArray(result.groups)
+            ? (result.groups as StorageSchema['groups'])
+            : [...DEFAULT_STORAGE.groups];
 
         const settings =
             result.settings &&
@@ -70,13 +76,14 @@ export async function loadStorage(): Promise<StorageSchema> {
                 ? (result.runtimeState as RuntimeState)
                 : undefined;
 
-        return { domains, usage, settings, runtimeState };
+        return { domains, usage, settings, groups, runtimeState };
     } catch (err) {
         console.error('[TimeWarden] Storage load failed, using defaults:', err);
         return {
             domains: [...DEFAULT_STORAGE.domains],
             usage: [...DEFAULT_STORAGE.usage],
             settings: { ...DEFAULT_STORAGE.settings },
+            groups: [...DEFAULT_STORAGE.groups],
         };
     }
 }
@@ -130,7 +137,14 @@ function withStorageMutex<T>(fn: () => Promise<T>): Promise<T> {
 export const SCHEMA_VERSION_KEY = 'schemaVersion';
 
 /** Keys that make up the persisted data covered by the schema version. */
-const MIGRATION_KEYS = ['domains', 'usage', 'settings', 'runtimeState', SCHEMA_VERSION_KEY];
+const MIGRATION_KEYS = [
+    'domains',
+    'usage',
+    'settings',
+    'groups',
+    'runtimeState',
+    SCHEMA_VERSION_KEY,
+];
 
 /**
  * Bring persisted data up to `CURRENT_SCHEMA_VERSION`.
@@ -176,19 +190,21 @@ export function runStorageMigrations(): Promise<void> {
 }
 
 /**
- * Replace domains, settings and usage in a single storage write.
+ * Replace domains, settings, usage and groups in a single storage write.
  * Runs inside the mutex so no tracking update can interleave.
  */
 export function replaceStorageData(data: {
     domains: DomainConfig[];
     settings: GlobalSettings;
     usage: DailyUsage[];
+    groups: SiteGroup[];
 }): Promise<void> {
     return withStorageMutex(() =>
         saveStorage({
             domains: data.domains,
             settings: data.settings,
             usage: data.usage,
+            groups: data.groups,
         }),
     );
 }
@@ -337,6 +353,60 @@ export async function removeDomainConfig(domain: string): Promise<void> {
     const storage = await loadStorage();
     storage.domains = storage.domains.filter((d) => d.domain !== domain);
     await saveStorage({ domains: storage.domains });
+}
+
+// ============================================================
+// Site Group CRUD
+// ============================================================
+
+/** Get all configured site groups. */
+export async function getGroups(): Promise<SiteGroup[]> {
+    const storage = await loadStorage();
+    return storage.groups;
+}
+
+/** Get a single site group by id. */
+export async function getGroup(id: string): Promise<SiteGroup | null> {
+    const groups = await getGroups();
+    return groups.find((group) => group.id === id) ?? null;
+}
+
+/** Save or replace a site group by id. */
+export async function saveGroup(group: SiteGroup): Promise<void> {
+    const storage = await loadStorage();
+    const index = storage.groups.findIndex((g) => g.id === group.id);
+
+    if (index >= 0) {
+        storage.groups[index] = group;
+    } else {
+        storage.groups.push(group);
+    }
+
+    await saveStorage({ groups: storage.groups });
+}
+
+/** Remove a site group by id. */
+export async function removeGroup(id: string): Promise<void> {
+    const storage = await loadStorage();
+    storage.groups = storage.groups.filter((group) => group.id !== id);
+    await saveStorage({ groups: storage.groups });
+}
+
+/**
+ * Drop a removed rule from every group's member list, so a deleted site can
+ * never keep contributing to — or blocking through — a stale group.
+ */
+export async function removeDomainFromGroups(domain: string): Promise<void> {
+    const storage = await loadStorage();
+    let changed = false;
+
+    const groups = storage.groups.map((group) => {
+        if (!group.members.includes(domain)) return group;
+        changed = true;
+        return { ...group, members: group.members.filter((member) => member !== domain) };
+    });
+
+    if (changed) await saveStorage({ groups });
 }
 
 // ============================================================

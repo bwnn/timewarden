@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DomainConfig, DomainUsage, GlobalSettings } from '$lib/types';
+import { ALARM_PREFIX } from '$lib/constants';
+import type { DomainConfig, DomainUsage, GlobalSettings, SiteGroup } from '$lib/types';
 
 type StorageData = Record<string, unknown>;
 
@@ -97,16 +98,21 @@ let openTabs: Array<{ id: number; url: string }> = [];
 const {
     blockDomain,
     cancelGracePeriod,
+    checkNavigationBlock,
+    consumeImmediateGroupBlock,
     enforceExistingBlocks,
     getBlockedPageUrl,
     getRuleBlockState,
     handleGraceEndAlarm,
+    isDomainInGracePeriod,
+    redirectExhaustedGroupMembers,
     restoreGraceState,
     startGracePeriod,
 } = await import('./block-manager');
 const { getRuntimeState } = await import('./storage-manager');
 const { setActiveFocus } = await import('./focus-state');
-const { tabDomainMap } = await import('./tab-tracker');
+const { activeTracking, refreshTrackedDomains, tabDomainMap } = await import('./tab-tracker');
+const { handleLimitAlarm, runSerialized, shouldEnforceLimitAlarm } = await import('./timer-engine');
 
 const DOMAIN = 'example.com';
 
@@ -114,6 +120,7 @@ function makeConfig(overrides: Partial<DomainConfig> = {}): DomainConfig {
     return {
         domain: DOMAIN,
         dailyLimitSeconds: 1800,
+        weeklyLimitSeconds: null,
         enabled: true,
         createdAt: '2026-01-01T00:00:00.000Z',
         pauseAllowanceSeconds: 300,
@@ -149,6 +156,7 @@ const settings: GlobalSettings = {
     notificationsEnabled: true,
     gracePeriodSeconds: 60,
     theme: 'system',
+    weekStartDay: '1',
     notificationRules: [],
 };
 
@@ -156,10 +164,35 @@ const settings: GlobalSettings = {
 function seedPeriods(): void {
     storageData.domains = [makeConfig()];
     storageData.settings = { ...settings };
+    storageData.groups = [];
     storageData.usage = [
         { date: '2026-01-15', domains: [makeUsage()] },
         { date: '2026-01-16', domains: [makeUsage()] },
     ];
+}
+
+function makeGroup(overrides: Partial<SiteGroup> = {}): SiteGroup {
+    return {
+        id: 'group-1',
+        name: 'Social',
+        members: [DOMAIN, 'other.com'],
+        dailyLimitSeconds: 500,
+        weeklyLimitSeconds: null,
+        enabled: true,
+        ...overrides,
+    };
+}
+
+/** Weekly usage for a rule: 100 seconds on each day from the 12th to the 16th. */
+function seedWeek(rule: string, overrides: Partial<DomainConfig> = {}): void {
+    storageData.domains = [makeConfig({ domain: rule, ...overrides })];
+    storageData.settings = { ...settings };
+    storageData.groups = [];
+    const days = ['2026-01-12', '2026-01-13', '2026-01-14', '2026-01-15', '2026-01-16'];
+    storageData.usage = days.map((date) => ({
+        date,
+        domains: [makeUsage({ domain: rule, timeSpentSeconds: 100, limitSeconds: 1800 })],
+    }));
 }
 
 function usageFor(date: string): DomainUsage {
@@ -174,12 +207,15 @@ beforeEach(() => {
     redirectedTabs = [];
     openTabs = [];
     tabDomainMap.clear();
+    activeTracking.clear();
     vi.useFakeTimers();
 });
 
 afterEach(async () => {
     setActiveFocus(null);
+    activeTracking.clear();
     await cancelGracePeriod(DOMAIN);
+    await cancelGracePeriod('other.com');
     vi.useRealTimers();
 });
 
@@ -402,6 +438,267 @@ describe('getRuleBlockState', () => {
 
         expect(await getRuleBlockState(DOMAIN)).toBeNull();
     });
+
+    it('reports a weekly block until the next week start', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'weekly',
+            until: new Date(2026, 0, 19, 0, 0).toISOString(),
+        });
+    });
+
+    it('reports a group block until the earliest member reset', async () => {
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'group',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('prefers weekly over group', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        (storageData.domains as DomainConfig[]).push(makeConfig({ domain: 'other.com' }));
+        storageData.groups = [makeGroup({ dailyLimitSeconds: 100 })];
+        const current = (storageData.usage as Array<{ date: string; domains: DomainUsage[] }>).find(
+            (day) => day.date === '2026-01-16',
+        );
+        current?.domains.push(
+            makeUsage({ domain: 'other.com', timeSpentSeconds: 50, limitSeconds: 1800 }),
+        );
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'weekly',
+            until: new Date(2026, 0, 19, 0, 0).toISOString(),
+        });
+    });
+
+    /** Mark today's (2026-01-16) usage for DOMAIN as blocked, with overrides. */
+    function blockToday(overrides: Partial<DomainUsage> = {}): void {
+        const current = (storageData.usage as Array<{ date: string; domains: DomainUsage[] }>).find(
+            (day) => day.date === '2026-01-16',
+        );
+        const index = current?.domains.findIndex((d) => d.domain === DOMAIN) ?? -1;
+        if (current && index >= 0) {
+            current.domains[index] = {
+                ...(current.domains[index] as DomainUsage),
+                blocked: true,
+                blockedAt: '2026-01-16T09:00:00.000Z',
+                ...overrides,
+            };
+        }
+    }
+
+    it('keeps the limit above weekly when the daily limit ran out', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        blockToday({ timeSpentSeconds: 1800 });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'limit',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('names the weekly budget when it caused the stored block', async () => {
+        // Daily usage (100s) is well under the daily limit; the weekly limit ran out.
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        blockToday();
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'weekly',
+            until: new Date(2026, 0, 19, 0, 0).toISOString(),
+        });
+    });
+
+    it('names the group budget when it caused the stored block', async () => {
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+        blockToday();
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'group',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('keeps a stored block as a limit block once no budget is exhausted', async () => {
+        // Blocked earlier by the group, then the group limit was raised.
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup({ dailyLimitSeconds: 3600 })];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+        blockToday();
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'limit',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('keeps group above schedule', async () => {
+        storageData.domains = [
+            makeConfig({
+                blockSchedules: [{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }],
+            }),
+            makeConfig({ domain: 'other.com' }),
+        ];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'group',
+            until: new Date(2026, 0, 17, 0, 0).toISOString(),
+        });
+    });
+
+    it('keeps weekly above schedule', async () => {
+        seedWeek(DOMAIN, {
+            weeklyLimitSeconds: 300,
+            blockSchedules: [{ id: 'w1', days: ['5'], start: '09:00', end: '17:00' }],
+        });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        expect(await getRuleBlockState(DOMAIN)).toEqual({
+            reason: 'weekly',
+            until: new Date(2026, 0, 19, 0, 0).toISOString(),
+        });
+    });
+});
+
+describe('grace shielding', () => {
+    const WATCH_URL = 'https://example.com/watch';
+
+    /** The blocked page URL a navigation to WATCH_URL should be sent to. */
+    function blockedPage(rule: string, url: string): string {
+        return `moz-extension://test/blocked.html?domain=${rule}&from=${encodeURIComponent(url)}`;
+    }
+
+    /** A Friday 09:00-17:00 window; the seeded "now" is Friday 10:00. */
+    const FRIDAY_WINDOW: DomainConfig['blockSchedules'] = [
+        { id: 'w1', days: ['5'], start: '09:00', end: '17:00' },
+    ];
+
+    function seedExhaustedGroup(window: DomainConfig['blockSchedules']): void {
+        storageData.domains = [
+            makeConfig({ blockSchedules: window }),
+            makeConfig({ domain: 'other.com' }),
+        ];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+    }
+
+    it('still shields a plain budget block with no window or focus', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        await startGracePeriod(DOMAIN);
+
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBeNull();
+    });
+
+    it('blocks a rule in grace inside an active window when its weekly budget ran out', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300, blockSchedules: FRIDAY_WINDOW });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        await startGracePeriod(DOMAIN);
+
+        expect(isDomainInGracePeriod(DOMAIN)).toBe(true);
+        // The shielded budget reason is gone, the window is not.
+        expect(await getRuleBlockState(DOMAIN, undefined, { skipBudgetReasons: true })).toEqual({
+            reason: 'schedule',
+            until: new Date(2026, 0, 16, 17, 0).toISOString(),
+        });
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBe(blockedPage(DOMAIN, WATCH_URL));
+    });
+
+    it('blocks a rule in grace inside an active window when its group budget ran out', async () => {
+        seedExhaustedGroup(FRIDAY_WINDOW);
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        await startGracePeriod(DOMAIN);
+
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBe(blockedPage(DOMAIN, WATCH_URL));
+    });
+
+    it('blocks a rule in grace during focus when its weekly budget ran out', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300 });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        await refreshTrackedDomains();
+        setActiveFocus({
+            startedAt: Date.now(),
+            endsAt: new Date(2026, 0, 16, 10, 25).getTime(),
+        });
+        await startGracePeriod(DOMAIN);
+
+        expect(await checkNavigationBlock(1, WATCH_URL)).toBe(blockedPage(DOMAIN, WATCH_URL));
+    });
+
+    it('redirects a shielded rule inside a window on startup', async () => {
+        seedWeek(DOMAIN, { weeklyLimitSeconds: 300, blockSchedules: FRIDAY_WINDOW });
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        openTabs = [{ id: 7, url: WATCH_URL }];
+        await startGracePeriod(DOMAIN);
+
+        await enforceExistingBlocks();
+
+        expect(redirectedTabs).toEqual([{ tabId: 7, url: blockedPage(DOMAIN, WATCH_URL) }]);
+    });
 });
 
 describe('enforceExistingBlocks', () => {
@@ -443,5 +740,184 @@ describe('enforceExistingBlocks', () => {
                 url: `moz-extension://test/blocked.html?domain=${DOMAIN}&from=${encodeURIComponent('https://example.com/watch')}`,
             },
         ]);
+    });
+
+    it('redirects group members whose shared budget is exhausted', async () => {
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        await enforceExistingBlocks();
+
+        expect(redirectedTabs).toEqual([
+            {
+                tabId: 9,
+                url: `moz-extension://test/blocked.html?domain=other.com&from=${encodeURIComponent('https://other.com/page')}`,
+            },
+        ]);
+    });
+});
+
+describe('group spillover', () => {
+    function seedExhaustedGroup(): void {
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        storageData.groups = [makeGroup()];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 200 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 300 }),
+                ],
+            },
+        ];
+    }
+
+    it('redirects another member of an exhausted group', async () => {
+        seedExhaustedGroup();
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toEqual([
+            {
+                tabId: 9,
+                url: `moz-extension://test/blocked.html?domain=other.com&from=${encodeURIComponent('https://other.com/page')}`,
+            },
+        ]);
+    });
+
+    it('does not redirect a member in its own grace period', async () => {
+        seedExhaustedGroup();
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+
+        await startGracePeriod('other.com');
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toEqual([]);
+    });
+
+    it('does nothing when a rule only hit its own daily limit', async () => {
+        storageData.domains = [makeConfig(), makeConfig({ domain: 'other.com' })];
+        storageData.settings = { ...settings };
+        // Plenty of shared budget left: only the source rule's own limit ran out.
+        storageData.groups = [makeGroup({ dailyLimitSeconds: 10_000 })];
+        storageData.usage = [
+            {
+                date: '2026-01-16',
+                domains: [
+                    makeUsage({ timeSpentSeconds: 1800 }),
+                    makeUsage({ domain: 'other.com', timeSpentSeconds: 100 }),
+                ],
+            },
+        ];
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set('other.com', {
+            startedAt: Date.now(),
+            reason: 'focused',
+            tabs: new Map(),
+        });
+
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toEqual([]);
+        expect(consumeImmediateGroupBlock('other.com')).toBe(false);
+    });
+
+    it('redirects and marks a tracked peer when the shared daily budget ran out', async () => {
+        seedExhaustedGroup();
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set('other.com', {
+            startedAt: Date.now(),
+            reason: 'audible',
+            tabs: new Map(),
+        });
+
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toEqual([
+            {
+                tabId: 9,
+                url: `moz-extension://test/blocked.html?domain=other.com&from=${encodeURIComponent('https://other.com/page')}`,
+            },
+        ]);
+        expect(consumeImmediateGroupBlock('other.com')).toBe(true);
+    });
+
+    it('spills over when only the shared weekly budget ran out', async () => {
+        seedExhaustedGroup();
+        storageData.groups = [makeGroup({ dailyLimitSeconds: null, weeklyLimitSeconds: 100 })];
+        openTabs = [{ id: 9, url: 'https://other.com/page' }];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set('other.com', {
+            startedAt: Date.now(),
+            reason: 'audible',
+            tabs: new Map(),
+        });
+
+        await redirectExhaustedGroupMembers(DOMAIN);
+
+        expect(redirectedTabs).toHaveLength(1);
+        expect(consumeImmediateGroupBlock('other.com')).toBe(true);
+    });
+});
+
+describe('limit alarm', () => {
+    /** Seed a roomy (not exhausted) rule with a tracked session. */
+    function seedTrackedBudget(usedSeconds: number): void {
+        storageData.domains = [makeConfig()];
+        storageData.settings = { ...settings };
+        storageData.groups = [];
+        storageData.usage = [
+            { date: '2026-01-16', domains: [makeUsage({ timeSpentSeconds: usedSeconds })] },
+        ];
+        vi.setSystemTime(new Date(2026, 0, 16, 10, 0));
+        activeTracking.set(DOMAIN, { startedAt: Date.now(), reason: 'focused', tabs: new Map() });
+    }
+
+    it('enforces only at or below the stale boundary', () => {
+        expect(shouldEnforceLimitAlarm(-30)).toBe(true);
+        expect(shouldEnforceLimitAlarm(0)).toBe(true);
+        expect(shouldEnforceLimitAlarm(1)).toBe(true);
+        expect(shouldEnforceLimitAlarm(1.5)).toBe(false);
+        expect(shouldEnforceLimitAlarm(600)).toBe(false);
+    });
+
+    it('re-arms instead of blocking when the budget grew back', async () => {
+        seedTrackedBudget(100);
+
+        await handleLimitAlarm(`${ALARM_PREFIX.LIMIT_REACHED}${DOMAIN}`);
+        // The handler is enqueued; this no-op is queued behind it.
+        await runSerialized(async () => {});
+
+        expect(isDomainInGracePeriod(DOMAIN)).toBe(false);
+        expect(usageFor('2026-01-16').blocked).toBe(false);
+        expect(redirectedTabs).toEqual([]);
+        expect(alarms.get(`${ALARM_PREFIX.LIMIT_REACHED}${DOMAIN}`)).toBe(Date.now() + 1700 * 1000);
+    });
+
+    it('starts grace when the budget is still exhausted', async () => {
+        seedTrackedBudget(1800);
+
+        await handleLimitAlarm(`${ALARM_PREFIX.LIMIT_REACHED}${DOMAIN}`);
+        await runSerialized(async () => {});
+
+        expect(isDomainInGracePeriod(DOMAIN)).toBe(true);
     });
 });

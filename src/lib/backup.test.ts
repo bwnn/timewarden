@@ -72,6 +72,7 @@ function makeBackup(overrides: Record<string, unknown> = {}) {
                     domains: [makeDomainUsage()],
                 },
             ],
+            groups: [],
         },
         ...overrides,
     };
@@ -567,6 +568,132 @@ describe('parseBackup', () => {
             );
         });
     });
+
+    describe('site groups', () => {
+        function makeGroup(overrides: Record<string, unknown> = {}) {
+            return {
+                id: 'group-1',
+                name: 'Social',
+                members: ['example.com'],
+                dailyLimitSeconds: 600,
+                weeklyLimitSeconds: null,
+                enabled: true,
+                ...overrides,
+            };
+        }
+
+        function backupWithGroups(groups: unknown[], domains?: unknown[]) {
+            return makeBackup({
+                schemaVersion: 4,
+                data: {
+                    ...makeBackup().data,
+                    ...(domains ? { domains } : {}),
+                    groups,
+                },
+            });
+        }
+
+        it('defaults to an empty list when migrating a v3 backup', () => {
+            const { groups: _groups, ...dataWithoutGroups } = makeBackup().data;
+            const backup = parseOk(makeBackup({ schemaVersion: 3, data: dataWithoutGroups }));
+
+            expect(backup.data.groups).toEqual([]);
+        });
+
+        it('accepts valid groups and drops unknown properties', () => {
+            const backup = parseOk(backupWithGroups([makeGroup({ extra: 'ignored' })]));
+
+            expect(backup.data.groups).toEqual([
+                {
+                    id: 'group-1',
+                    name: 'Social',
+                    members: ['example.com'],
+                    dailyLimitSeconds: 600,
+                    weeklyLimitSeconds: null,
+                    enabled: true,
+                },
+            ]);
+        });
+
+        it.each([-1, 0, 59, 86401, 1.5])('rejects daily limit %j', (limit) => {
+            expect(
+                parseError(backupWithGroups([makeGroup({ dailyLimitSeconds: limit })])),
+            ).toContain('limits must be');
+        });
+
+        it.each([-1, 0, 59, 604801, 1.5])('rejects weekly limit %j', (limit) => {
+            expect(
+                parseError(
+                    backupWithGroups([
+                        makeGroup({ dailyLimitSeconds: null, weeklyLimitSeconds: limit }),
+                    ]),
+                ),
+            ).toContain('limits must be');
+        });
+
+        it('rejects a group with neither limit', () => {
+            expect(
+                parseError(
+                    backupWithGroups([
+                        makeGroup({ dailyLimitSeconds: null, weeklyLimitSeconds: null }),
+                    ]),
+                ),
+            ).toContain('set a daily or a weekly limit');
+        });
+
+        it.each(['', '   ', 'x'.repeat(41)])('rejects the name %j', (name) => {
+            expect(parseError(backupWithGroups([makeGroup({ name })]))).toContain(
+                'name must be between 1 and 40 characters',
+            );
+        });
+
+        it('rejects duplicate names ignoring case', () => {
+            expect(
+                parseError(
+                    backupWithGroups([
+                        makeGroup(),
+                        makeGroup({ id: 'group-2', name: ' social ', members: [] }),
+                    ]),
+                ),
+            ).toContain('a group named "social" already exists');
+        });
+
+        it('rejects duplicate membership across groups', () => {
+            expect(
+                parseError(
+                    backupWithGroups([makeGroup(), makeGroup({ id: 'group-2', name: 'Work' })]),
+                ),
+            ).toContain('"example.com" is already in group "Social"');
+        });
+
+        it('rejects a member repeated inside one group', () => {
+            expect(
+                parseError(
+                    backupWithGroups([makeGroup({ members: ['example.com', 'example.com'] })]),
+                ),
+            ).toContain('"example.com" is listed more than once');
+        });
+
+        it('rejects a member that is not a configured site', () => {
+            expect(
+                parseError(backupWithGroups([makeGroup({ members: ['unknown.com'] })])),
+            ).toContain('"unknown.com" is not a configured site');
+        });
+
+        it('rejects a group whose id is missing', () => {
+            expect(parseError(backupWithGroups([makeGroup({ id: '' })]))).toContain(
+                'missing group id',
+            );
+        });
+
+        it('rejects more than 20 groups', () => {
+            const groups = Array.from({ length: 21 }, (_, index) =>
+                makeGroup({ id: `group-${index}`, name: `Group ${index}`, members: [] }),
+            );
+
+            expect(parseError(backupWithGroups(groups))).toContain('at most 20 groups are allowed');
+        });
+    });
 });
 
 describe('summarizeBackup', () => {
@@ -587,12 +714,13 @@ describe('buildBackup', () => {
             domains: [makeDomain() as never],
             settings: makeSettings() as never,
             usage: [{ date: '2026-01-31', domains: [makeDomainUsage() as never] }],
+            groups: [],
             runtimeState: { pauses: {} },
         };
 
         const backup = buildBackup(storage, '1.2.3', new Date('2026-03-01T00:00:00.000Z'));
 
-        expect(backup.schemaVersion).toBe(3);
+        expect(backup.schemaVersion).toBe(4);
         expect(backup.exportedAt).toBe('2026-03-01T00:00:00.000Z');
         expect(backup.extensionVersion).toBe('1.2.3');
         expect('runtimeState' in backup.data).toBe(false);

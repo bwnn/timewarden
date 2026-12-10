@@ -22,6 +22,7 @@ import {
     updateDomainUsage,
 } from './storage-manager';
 import { activeTracking } from './tab-tracker';
+import { rescheduleGroupPeerAlarms } from './timer-engine';
 
 // ============================================================
 // Reset Alarm Scheduling
@@ -154,6 +155,11 @@ export async function handleResetAlarm(domain: string, onReevaluate: () => void)
 
     // Schedule the next reset
     await scheduleNextReset(domain);
+
+    // The new period may have grown a shared group budget back, which makes the
+    // still-tracked peers' limit alarms stale. Rebuild them now, before the
+    // reevaluation below can restart this domain's own tracking.
+    await rescheduleGroupPeerAlarms(domain);
 
     // Trigger reevaluation — if tabs are still open, tracking will
     // restart and create a new usage entry for the new period

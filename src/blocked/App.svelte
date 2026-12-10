@@ -50,12 +50,14 @@ function formatResetTime(resetTime: string): string {
     return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-/** Format an ISO timestamp as a local clock time. */
+/** Format an ISO timestamp as a local clock time, adding the date when it is not today. */
 function formatBlockedUntil(value: string | null): string {
     if (!value) return '';
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '';
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (date.toDateString() === new Date().toDateString()) return time;
+    return `${date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${time}`;
 }
 
 /**
@@ -272,6 +274,136 @@ function openDashboard(): void {
               <dt class="text-gray-600 dark:text-gray-400">Blocked Until</dt>
               <dd class="font-semibold text-gray-900 dark:text-gray-100">
                 {formatBlockedUntil(stats.blockedUntil) || 'End of window'}
+              </dd>
+            </div>
+
+            <hr class="border-gray-100 dark:border-gray-700" />
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Time Used Today</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.timeSpentSeconds)}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="flex gap-3">
+          <button
+            onclick={closeTab}
+            class="flex-1 px-4 py-3 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg font-medium hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors cursor-pointer"
+          >
+            Close Tab
+          </button>
+          <button
+            onclick={openDashboard}
+            class="flex-1 px-4 py-3 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+          >
+            Dashboard
+          </button>
+        </div>
+      {:else if stats.blockReason === 'group'}
+        <!-- Shared group limit reached -->
+        <div class="text-center mb-8">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-red-100 dark:bg-red-900/40 rounded-full mb-4">
+            <svg class="w-8 h-8 text-red-500 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Group limit reached</h1>
+          <p class="text-gray-500 dark:text-gray-400 text-lg">
+            <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{stats.domain}</span>
+            {#if stats.groupName}
+              is out of time for the group <span class="font-medium text-gray-700 dark:text-gray-300">{stats.groupName}</span>
+            {:else}
+              is out of time for its group
+            {/if}
+            {#if formatBlockedUntil(stats.blockedUntil)}
+              until {formatBlockedUntil(stats.blockedUntil)}
+            {/if}
+          </p>
+        </div>
+
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
+          <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
+            Group Budget
+          </h2>
+
+          <dl class="space-y-4">
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Rule</dt>
+              <dd class="font-semibold font-mono text-gray-900 dark:text-gray-100">{stats.domain}</dd>
+            </div>
+
+            {#if stats.groupName}
+              <div class="flex items-center justify-between">
+                <dt class="text-gray-600 dark:text-gray-400">Group</dt>
+                <dd class="font-semibold text-gray-900 dark:text-gray-100">{stats.groupName}</dd>
+              </div>
+            {/if}
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Blocked Until</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">
+                {formatBlockedUntil(stats.blockedUntil) || 'Next reset'}
+              </dd>
+            </div>
+
+            <hr class="border-gray-100 dark:border-gray-700" />
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Time Used Today</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">{formatTime(stats.timeSpentSeconds)}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="flex gap-3">
+          <button
+            onclick={closeTab}
+            class="flex-1 px-4 py-3 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 rounded-lg font-medium hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors cursor-pointer"
+          >
+            Close Tab
+          </button>
+          <button
+            onclick={openDashboard}
+            class="flex-1 px-4 py-3 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+          >
+            Dashboard
+          </button>
+        </div>
+      {:else if stats.blockReason === 'weekly'}
+        <!-- Weekly limit reached -->
+        <div class="text-center mb-8">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-red-100 dark:bg-red-900/40 rounded-full mb-4">
+            <svg class="w-8 h-8 text-red-500 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <h1 class="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">Weekly limit reached</h1>
+          <p class="text-gray-500 dark:text-gray-400 text-lg">
+            <span class="font-medium font-mono text-gray-700 dark:text-gray-300">{stats.domain}</span>
+            {#if formatBlockedUntil(stats.blockedUntil)}
+              is blocked until {formatBlockedUntil(stats.blockedUntil)}
+            {:else}
+              is out of weekly time
+            {/if}
+          </p>
+        </div>
+
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 mb-6">
+          <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
+            Weekly Budget
+          </h2>
+
+          <dl class="space-y-4">
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Rule</dt>
+              <dd class="font-semibold font-mono text-gray-900 dark:text-gray-100">{stats.domain}</dd>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <dt class="text-gray-600 dark:text-gray-400">Resets</dt>
+              <dd class="font-semibold text-gray-900 dark:text-gray-100">
+                {formatBlockedUntil(stats.blockedUntil) || 'Next week'}
               </dd>
             </div>
 

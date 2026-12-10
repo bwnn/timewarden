@@ -11,7 +11,7 @@
  */
 
 /** Schema version written by this build. */
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 /** Upgrade a raw storage object from one version to the next. */
 export type MigrationStep = (data: unknown) => unknown;
@@ -79,6 +79,39 @@ export const MIGRATIONS: MigrationTable = {
                     ...domain,
                 };
             });
+        }
+
+        return migrated;
+    },
+
+    /**
+     * Version 3 -> 4: add shared site groups, per-site weekly limits and the
+     * global week start day.
+     *
+     * Defaults are placed before existing values so data that already carries
+     * them wins, which makes the step idempotent. Non-object entries are passed
+     * through untouched.
+     */
+    3: (data) => {
+        if (!isRecord(data)) return data;
+
+        const migrated: Record<string, unknown> = { groups: [], ...data };
+
+        if (Array.isArray(data.domains)) {
+            migrated.domains = data.domains.map((domain) => {
+                if (!isRecord(domain)) return domain;
+                return {
+                    weeklyLimitSeconds: null,
+                    ...domain,
+                };
+            });
+        }
+
+        if (isRecord(data.settings)) {
+            migrated.settings = {
+                weekStartDay: '1',
+                ...data.settings,
+            };
         }
 
         return migrated;

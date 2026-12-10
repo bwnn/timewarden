@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     notificationsEnabled: true,
     gracePeriodSeconds: 60,
     theme: 'system',
+    weekStartDay: '1',
     notificationRules: DEFAULT_NOTIFICATION_RULES,
 };
 
@@ -27,6 +28,7 @@ export const DEFAULT_STORAGE: StorageSchema = {
     domains: [],
     usage: [],
     settings: { ...DEFAULT_SETTINGS },
+    groups: [],
 };
 
 /** Default pause allowance in seconds for new domains (5 minutes) */
@@ -61,6 +63,30 @@ export const MIN_LIMIT_SECONDS = 1;
 
 /** Maximum configurable limit in seconds (24 hours) */
 export const MAX_LIMIT_SECONDS = 86400;
+
+/** Maximum configurable weekly limit in seconds (7 days) */
+export const MAX_WEEKLY_LIMIT_SECONDS = 7 * 86400;
+
+/** Minimum group/site weekly limit when one is set, in seconds */
+export const MIN_WEEKLY_LIMIT_SECONDS = 60;
+
+/** Minimum group daily limit when one is set, in seconds */
+export const MIN_GROUP_DAILY_LIMIT_SECONDS = 60;
+
+/** Maximum group daily limit in seconds (24 hours) */
+export const MAX_GROUP_DAILY_LIMIT_SECONDS = 86400;
+
+/** Maximum group weekly limit in seconds (7 days) */
+export const MAX_GROUP_WEEKLY_LIMIT_SECONDS = 7 * 86400;
+
+/** Maximum number of site groups */
+export const MAX_GROUPS = 20;
+
+/** Maximum site group name length, after trimming */
+export const MAX_GROUP_NAME_LENGTH = 40;
+
+/** Default weekly limit in seconds for a site when first enabled (7 hours) */
+export const DEFAULT_WEEKLY_LIMIT_SECONDS = 7 * 3600;
 
 /** Idle detection threshold in seconds */
 export const IDLE_THRESHOLD_SECONDS = 60;
