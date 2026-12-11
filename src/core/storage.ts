@@ -76,6 +76,8 @@ export interface StorageChangeSet {
     config?: Config;
     runtime?: Runtime;
     days?: Day[];
+    /** Dates whose day key was removed (an import that replaces history). */
+    removedDays?: string[];
 }
 
 /** Subscribe to local changes; returns an unsubscribe function. */
@@ -94,11 +96,17 @@ export function onStorageChange(callback: (change: StorageChangeSet) => void): (
         if (runtime?.newValue !== undefined) update.runtime = runtime.newValue as Runtime;
 
         const days: Day[] = [];
+        const removedDays: string[] = [];
         for (const [key, change] of Object.entries(changes)) {
-            if (!isDayEntry(key) || change.newValue === undefined) continue;
-            days.push(change.newValue as Day);
+            if (!isDayEntry(key)) continue;
+            if (change.newValue === undefined) {
+                removedDays.push(key.slice(DAY_PREFIX.length));
+            } else {
+                days.push(change.newValue as Day);
+            }
         }
         if (days.length > 0) update.days = days;
+        if (removedDays.length > 0) update.removedDays = removedDays;
 
         if (Object.keys(update).length === 0) return;
         callback(update);

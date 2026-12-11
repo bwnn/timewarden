@@ -1,0 +1,107 @@
+/**
+ * Blocked page view model: the query, the rule and today's counters.
+ *
+ * Pure so the copy and the "available again" transition can be tested in Node.
+ */
+
+import type { Evaluation } from '$core/evaluate';
+import type { BlockReason, Config, Day } from '$core/model';
+import { AVAILABLE_COPY, type BlockCopy, blockCopy, GENERIC_BLOCK_COPY } from '../ui/block';
+
+export interface BlockedQuery {
+    ruleId: string | null;
+    originalUrl: string | null;
+}
+
+/** Only http(s) URLs are safe to offer as a link back. */
+export function safeHttpUrl(value: string | null | undefined): string | null {
+    if (!value) return null;
+    try {
+        const url = new URL(value);
+        return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+    } catch {
+        return null;
+    }
+}
+
+export function parseBlockedQuery(search: string): BlockedQuery {
+    const params = new URLSearchParams(search);
+    const ruleId = params.get('rule');
+    return {
+        ruleId: ruleId && ruleId.length > 0 ? ruleId : null,
+        originalUrl: safeHttpUrl(params.get('url')),
+    };
+}
+
+export type BlockedKind = 'blocked' | 'available' | 'unknown';
+
+export interface BlockedView {
+    kind: BlockedKind;
+    ruleId: string | null;
+    ruleName: string | null;
+    /** Heading and explanation from the one block-reason table. */
+    copy: BlockCopy;
+    /** Reason while blocked; null when available or unknown. */
+    reason: BlockReason | null;
+    until: number | null;
+}
+
+export function blockedView(
+    config: Config,
+    evaluation: Evaluation,
+    ruleId: string | null,
+): BlockedView {
+    const rule = ruleId ? (config.rules.find((item) => item.id === ruleId) ?? null) : null;
+    if (!rule) {
+        return {
+            kind: 'unknown',
+            ruleId,
+            ruleName: null,
+            copy: GENERIC_BLOCK_COPY,
+            reason: null,
+            until: null,
+        };
+    }
+
+    const status = evaluation.rules[rule.id];
+    if (!status?.block) {
+        return {
+            kind: 'available',
+            ruleId: rule.id,
+            ruleName: rule.name,
+            copy: AVAILABLE_COPY,
+            reason: null,
+            until: null,
+        };
+    }
+
+    return {
+        kind: 'blocked',
+        ruleId: rule.id,
+        ruleName: rule.name,
+        copy: blockCopy(status.block.reason),
+        reason: status.block.reason,
+        until: status.block.until,
+    };
+}
+
+export interface RuleDayStats {
+    usedSeconds: number;
+    visits: number;
+    sessions: number;
+}
+
+export function ruleDayStats(
+    days: readonly Day[],
+    today: string,
+    usedTodaySeconds: number | null,
+    ruleId: string | null,
+): RuleDayStats {
+    const ruleDay = ruleId ? (days.find((day) => day.date === today)?.rules[ruleId] ?? null) : null;
+
+    return {
+        usedSeconds: usedTodaySeconds ?? ruleDay?.seconds ?? 0,
+        visits: ruleDay?.visits ?? 0,
+        sessions: ruleDay?.sessions ?? 0,
+    };
+}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     clampFocusMinutes,
     extendFocus,
+    extendFocusBy,
     focusBadgeText,
     isFocusActive,
     MAX_FOCUS_MINUTES,
@@ -50,6 +51,29 @@ describe('isFocusActive', () => {
     it('is inactive without a session', () => {
         expect(isFocusActive(null, START)).toBe(false);
         expect(isFocusActive(undefined, START)).toBe(false);
+    });
+});
+
+describe('extendFocusBy', () => {
+    it('adds the minutes on top of the current end', () => {
+        const current = makeFocus();
+        const now = START + 5 * MINUTE;
+        expect(extendFocusBy(current, 25, now)).toEqual({
+            startedAt: START,
+            endsAt: current.endsAt + 25 * MINUTE,
+        });
+    });
+
+    it('caps the end at the longest session from now', () => {
+        const current = makeFocus({ endsAt: START + MAX_FOCUS_MINUTES * MINUTE });
+        expect(extendFocusBy(current, 25, START)).toEqual(current);
+    });
+
+    it('starts a session when none is running', () => {
+        expect(extendFocusBy(null, 25, START)).toEqual({
+            startedAt: START,
+            endsAt: START + 25 * MINUTE,
+        });
     });
 });
 

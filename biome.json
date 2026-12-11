@@ -56,31 +56,5 @@
                 "organizeImports": "on"
             }
         }
-    },
-    "overrides": [
-        {
-            "includes": ["**/*.svelte"],
-            "linter": {
-                "rules": {
-                    "a11y": {
-                        "useSemanticElements": "off",
-                        "useFocusableInteractive": "off",
-                        "noStaticElementInteractions": "off",
-                        "noInteractiveElementToNoninteractiveRole": "off",
-                        "useKeyWithClickEvents": "off"
-                    }
-                }
-            }
-        },
-        {
-            "includes": ["src/settings/components/DomainCard.svelte"],
-            "linter": {
-                "rules": {
-                    "a11y": {
-                        "noLabelWithoutControl": "off"
-                    }
-                }
-            }
-        }
-    ]
+    }
 }

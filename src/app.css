@@ -1,12 +1,66 @@
 @import "tailwindcss";
 
-/* Dark mode via class strategy — toggled by src/lib/theme.ts */
+/* Dark mode via class strategy — toggled by src/ui/page.ts */
 @custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Semantic colour tokens.
+ *
+ * Every page and component uses these through Tailwind arbitrary values
+ * (`bg-[var(--surface)]`, `text-[var(--text-muted)]`) so no view hardcodes a
+ * colour and light/dark stay in one place.
+ */
+:root {
+    --surface: #ffffff;
+    --surface-muted: #f3f4f6;
+    --border: #e5e7eb;
+    --text: #111827;
+    --text-muted: #6b7280;
+    --primary: #2563eb;
+    --primary-strong: #1d4ed8;
+    --danger: #dc2626;
+    --warning: #b45309;
+    --success: #047857;
+    --focus: #7c3aed;
+    --chart-1: #2563eb;
+    --chart-2: #0d9488;
+    --chart-3: #d97706;
+    --chart-4: #7c3aed;
+    --chart-5: #db2777;
+    --bar-empty: #e5e7eb;
+    --overlay: rgb(0 0 0 / 0.4);
+}
+
+.dark {
+    --surface: #0f172a;
+    --surface-muted: #1e293b;
+    --border: #334155;
+    --text: #f8fafc;
+    --text-muted: #94a3b8;
+    --primary: #60a5fa;
+    --primary-strong: #93c5fd;
+    --danger: #f87171;
+    --warning: #fbbf24;
+    --success: #34d399;
+    --focus: #c4b5fd;
+    --chart-1: #60a5fa;
+    --chart-2: #2dd4bf;
+    --chart-3: #fbbf24;
+    --chart-4: #c4b5fd;
+    --chart-5: #f472b6;
+    --bar-empty: #334155;
+    --overlay: rgb(0 0 0 / 0.6);
+}
 
 /* Focus-visible styles for keyboard accessibility */
 @layer base {
+    body {
+        background-color: var(--surface);
+        color: var(--text);
+    }
+
     *:focus-visible {
-        outline: 2px solid var(--color-blue-500);
+        outline: 2px solid var(--primary);
         outline-offset: 2px;
     }
 

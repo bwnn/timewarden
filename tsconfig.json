@@ -14,7 +14,6 @@
         "forceConsistentCasingInFileNames": true,
         "verbatimModuleSyntax": true,
         "paths": {
-            "$lib/*": ["./src/lib/*"],
             "$core/*": ["./src/core/*"]
         },
         "types": ["svelte", "node", "vite/client"]

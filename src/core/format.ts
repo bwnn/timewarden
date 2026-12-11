@@ -40,6 +40,18 @@ export function formatDuration(seconds: number, style: DurationStyle): string {
     return `${rest}s`;
 }
 
+/**
+ * A live countdown: a ticking clock under a day ("2:05:09"), days and hours
+ * from one day on ("2d 22h"), where seconds would only be noise.
+ */
+export function formatCountdown(seconds: number): string {
+    const total = normaliseSeconds(seconds);
+    if (total < 86_400) return formatDuration(total, 'clock');
+    const days = Math.floor(total / 86_400);
+    const hours = Math.floor((total % 86_400) / 3_600);
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+}
+
 /** Toolbar badge text, at most four characters ("1h", "45m", "30s"). */
 export function formatBadge(seconds: number): string {
     const total = normaliseSeconds(seconds);
