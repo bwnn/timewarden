@@ -8,7 +8,7 @@ Enforce daily time limits on websites. Take control of your browsing habits.
 
 ## What Is TimeWarden?
 
-TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS Screen Time for your browser. You configure per-domain daily time limits and the extension tracks your active browsing time, warns you as limits approach, and blocks access when time runs out.
+TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS Screen Time for your browser. You configure per-rule daily time limits and the extension tracks your active browsing time, warns you as limits approach, and blocks access when time runs out.
 
 **Core principles:**
 
@@ -20,29 +20,20 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 
 ## Features
 
-- **Per-domain daily time limits** with second-level precision
-- **Optional weekly limits** for a single site, reset on a configurable weekday
-- **Site groups** -- several site rules can share a daily and/or weekly budget
-- **Site rules** -- limit a whole site, a `www` host only, every subdomain, or a URL path prefix (see below)
-- **Day-of-week overrides** -- set different limits for weekdays vs. weekends (or any individual day)
-- **Blocked hours** -- per-site scheduled blocks (for example weekdays 09:00-17:00) that apply regardless of remaining time
-- **Focus mode** -- block every enabled tracked site for 15-240 minutes with one click
-- **Configurable reset times** -- choose when each domain's daily counter resets
-- **Pause functionality** -- pause tracking with a configurable daily pause allowance
-- **Grace period** -- a final warning window before hard-blocking a domain
-- **Blocking page** -- a "Time's Up" page showing today's usage stats
-- **Configurable notification rules** -- percentage-based or time-remaining triggers with per-domain overrides and custom messages
-- **Toolbar badge** -- live countdown showing remaining time, pause state, or grace period
-- **Settings lockdown** -- the current day's overrides are locked once a tracking session has started for the current period
-- **Destructive action confirmation** -- disabling a tracked domain requires typing the domain name to confirm
+- **Per-rule daily time limits** with second-level precision
+- **Optional weekly limits** for a rule, reset on a configurable weekday
+- **Site rules** -- several patterns can share one rule and one budget: limit a whole site, a `www` host only, every subdomain, or a URL path prefix (see below)
+- **Blocked hours** -- per-rule scheduled blocks (for example weekdays 09:00-17:00) that apply regardless of remaining time
+- **Focus mode** -- block every enabled rule for 15-240 minutes with one click
+- **One global reset time** -- the daily and weekly counters reset at the time you choose
+- **Exempt this page** -- replace the old pause: exempt the current tab after a short countdown, charged to a global daily allowance
+- **Grace period** -- a final warning window before hard-blocking a rule
+- **Blocking page** -- one "Time's Up" layout for limits, weekly budgets, blocked hours and focus, with today's stats
+- **Notifications** -- a master switch, default daily/weekly thresholds and per-rule overrides, using percentages or time left
+- **Toolbar badge** -- live remaining time, block state, focus countdown or exemption countdown
+- **Destructive action confirmation** -- disabling or deleting a rule with activity today requires typing its name
 - **Revert changes** -- undo unsaved edits in settings with a single click
-- **Dashboard** with analytics:
-  - Today's overview with live progress bars
-  - Historical stacked bar chart (pure SVG, no charting library)
-  - Per-domain breakdown
-  - Session analytics
-  - Blocking statistics
-  - Behavioral insights
+- **Dashboard** -- a minimal per-rule table today (7/14/30 days, rule id, usage, blocks); the full analytics dashboard is being rebuilt in the next PR
 - **Dark mode** -- light, dark, or system-preference with class-based toggling
 - **Keyboard accessibility** -- focus-visible styles, ARIA roles, reduced-motion support
 
@@ -93,21 +84,21 @@ saving changes.
 
 Unlike a reached daily limit, entering a blocked window is immediate -- there is
 no grace period. When the window ends the site becomes available again (subject
-to its daily limit), and the blocked page offers a "Continue to site" link back
-to where you were.
+to its daily limit), and the blocked page switches to "Available again" with a
+link back to where you were.
 
 ### Focus mode
 
-The popup's Focus section blocks every enabled tracked site at once. Pick 25,
-50 or 90 minutes, or enter any custom duration from 15 to 240 minutes.
+The popup's Focus section blocks every enabled rule at once. Pick 25 or 50
+minutes, or enter any custom duration from 15 to 240 minutes.
 
 While focus mode is active:
 
-- Every enabled site is blocked, even one with time left on its daily limit,
+- Every enabled rule is blocked, even one with time left on its daily limit,
   and browsing is not tracked, so focus time never eats into a limit.
 - The toolbar badge shows the remaining whole minutes on a purple background.
-- The blocked page says focus mode is on, shows the end time and the rule, and
-  offers a "Continue to site" link once focus ends.
+- The blocked page says focus mode is on, shows the end time, and switches to
+  "Available again" with a link back once focus ends.
 
 Starting a second session while one is running extends it and never shortens
 it; "Extend +25m" adds 25 minutes on top of the current end time. A daily
@@ -119,42 +110,39 @@ Ending early takes friction: press **End early** and wait through the
 The session survives event-page restarts, and **importing a backup does not
 cancel an active focus session**.
 
+### Exempt this page
+
+The popup can exempt the current page instead of pausing a whole site. Only one
+exemption exists at a time. It is offered only when the tab's rule is not
+blocked and not in grace, and it starts after a configurable countdown
+(10 seconds by default) during which time still counts.
+
+While an exemption is active, that exact tab and URL (ignoring the `#fragment`)
+does not count toward any rule. Its counting time is charged to the global daily
+exemption allowance (15 minutes by default, configurable up to two hours). The
+exemption ends when the tab navigates, the tab closes, you press **End**, the
+allowance runs out, the rule becomes blocked, or the day resets.
+
 ### Weekly limits
 
-A site can carry an optional weekly limit in addition to its daily one. The
+A rule can carry an optional weekly limit in addition to its daily one. The
 weekly window resets at the start of the configured **week start day**
-(Monday by default, Sunday optional) at the site's own reset time. Weekly
-limits are enforced exactly like daily limits: the site is blocked when either
-budget runs out, and the effective remaining time is always the smallest of
-the daily, weekly and group budgets.
-
-### Site groups
-
-A site group gives several site rules one shared daily and/or weekly budget.
-Each rule still belongs to at most one group, and every group must set at
-least one of the two limits. Disabled sites and disabled groups are excluded
-from every calculation: they neither spend nor are blocked by a group budget.
-
-Members contribute their own usage from **their own current period**. If two
-members have different reset times, a member whose period has already rolled
-over contributes zero to the group's daily total until its next period starts.
-A rule that exhausts a shared budget blocks its group peers immediately -- the
-peers get no grace period of their own. The rule that reached the limit still
-gets the normal grace period.
+(Monday by default, Sunday optional) at the global reset time. Weekly limits
+are enforced exactly like daily limits: the site is blocked when either budget
+runs out. If the remaining weekly allowance is smaller than the daily limit,
+today's budget is capped by it and the popup says so.
 
 ### Block priority and grace
 
 When several reasons apply at once, the blocked page shows the strongest one:
 
-1. `limit` -- the site's own daily limit (until the next daily reset)
-2. `weekly` -- its own or its group's weekly budget (until the next week start)
-3. `group` -- the group's daily budget (until the earliest member reset)
-4. `schedule` -- a blocked-hours window (until the window ends)
-5. `focus` -- an active focus session (until it ends)
+1. `limit` -- the rule's daily budget (until the next daily reset)
+2. `weekly` -- its weekly budget (until the next week start)
+3. `schedule` -- a blocked-hours window (until the window ends)
+4. `focus` -- an active focus session (until it ends)
 
-A grace period only shields the rule's own `limit`, `weekly` and `group`
-blocks. Scheduled blocks and focus mode are never delayed by grace, and the
-other members of an exhausted group are blocked immediately.
+A grace period only shields the budget reasons, `limit` and `weekly`. Scheduled
+blocks and focus mode are never delayed by grace.
 
 ## Tech Stack
 
@@ -163,7 +151,7 @@ other members of an exhausted group are blocked immediately.
 | Language | TypeScript (strict mode) |
 | UI Framework | Svelte 5 (runes) |
 | Styling | Tailwind CSS v4 |
-| Build Tool | Vite 6 |
+| Build Tool | Vite 8 |
 | Extension API | MV3 (`browser.*` namespace) |
 | Runtime Dependencies | None |
 
@@ -236,50 +224,61 @@ timewarden/
 ├── svelte.config.js
 ├── static/icons/              # Extension icons (SVG source + PNGs)
 └── src/
-    ├── app.css                # Tailwind v4 entry + dark mode + a11y
+    ├── app.css                # Tailwind v4 entry, colour tokens, dark mode, a11y
     ├── browser.d.ts           # WebExtension API type declarations
-    ├── lib/
-    │   ├── types.ts           # All shared TypeScript interfaces
-    │   ├── constants.ts       # Defaults, limits, alarm prefixes
-    │   ├── utils.ts           # Time formatting, date helpers
-    │   ├── budget.ts          # Pure daily/weekly/group budget math
-    │   ├── groups.ts          # Site group validation and lookup helpers
-    │   ├── schedule.ts        # Blocked-hours window resolution (DST-safe)
-    │   ├── focus.ts          # Focus-mode duration and countdown helpers
-    │   ├── domain-matcher.ts  # Site rule patterns and most-specific matching
-    │   ├── messaging.ts       # Typed message helpers
-    │   └── theme.ts           # Dark mode management
-    ├── background/
-    │   ├── index.ts           # Service worker entry + message routing
-    │   ├── storage-manager.ts # All storage CRUD operations
-    │   ├── tab-tracker.ts     # Tab lifecycle + shared state
-    │   ├── timer-engine.ts    # Core tracking state machine
-    │   ├── reset-manager.ts   # Per-domain reset scheduling
-    │   ├── schedule-manager.ts # Blocked-hours boundary alarms
-    │   ├── focus-manager.ts   # Global focus sessions (start/end/restore)
-    │   ├── focus-state.ts     # In-memory focus session shared by modules
-    │   ├── notification-manager.ts
-    │   └── block-manager.ts   # Grace period + blocking
+    ├── core/                  # pure logic + typed storage access
+    │   ├── model.ts           # All persisted and runtime types
+    │   ├── defaults.ts        # Defaults, limits, new rule/threshold
+    │   ├── periods.ts         # Day/week math in local time (DST-safe)
+    │   ├── rules.ts           # Site rule patterns and most-specific matching
+    │   ├── schedule.ts        # Blocked-hours windows
+    │   ├── focus.ts           # Focus session helpers and constants
+    │   ├── evaluate.ts        # evaluate(): every rule's status
+    │   ├── notify.ts          # Thresholds and notification text
+    │   ├── validate.ts        # Config/rule/settings validation
+    │   ├── format.ts          # Duration, time and date formatting
+    │   ├── backup.ts          # Backup v2 build/parse
+    │   ├── storage.ts         # Typed storage access + change subscription
+    │   └── messages.ts        # The UI → background command union
+    ├── background/            # MV3 event page
+    │   ├── index.ts           # Listener registration only
+    │   ├── engine.ts          # Serialized command queue + reconcile loop
+    │   ├── tracker.ts         # Tabs/windows/idle model
+    │   ├── days.ts            # In-memory week + dirty-only writes
+    │   ├── badge.ts           # Toolbar badge state
+    │   └── effects.ts         # Redirect/notify/badge/alarm wrappers
+    ├── ui/                    # Shared UI layer
+    │   ├── store.svelte.ts    # Reactive storage read + evaluate()
+    │   ├── store-data.ts      # Day merge and evaluation wiring
+    │   ├── page.ts            # mountPage(): CSS, mount, theme
+    │   ├── messages.ts        # Typed command senders
+    │   ├── block.ts           # Block-reason copy and time labels
+    │   └── components/        # Button, Card, Dialog, Field, Toggle, ...
     ├── entrypoints/           # HTML entry points for each UI page
-    ├── popup/                 # Toolbar popup UI
-    ├── settings/              # Full-tab settings page
-    ├── dashboard/             # Full-tab analytics dashboard
-    └── blocked/               # "Time's Up" blocked page
+    ├── popup/                 # Toolbar popup
+    ├── settings/              # Full-tab settings page (still on src/lib)
+    ├── dashboard/             # Minimal per-rule dashboard
+    ├── blocked/               # One blocked-page layout
+    ├── test/                  # fake browser + test factories
+    └── lib/                   # Legacy modules used only by settings
 ```
 
 ## Architecture
 
-The background service worker is split into six focused modules:
+The background is an MV3 event page. `background/index.ts` registers every
+listener once and forwards events to `engine.ts`, which owns one serialized
+command queue and a single in-memory state. After every command it reconciles
+tracking, grace, blocks, notifications, exemption, badge and the next alarm.
+The background is the only writer of `runtime` and `day:*`; the settings page
+is the only UI writer of `config`. See [ARCHITECTURE.md](ARCHITECTURE.md) for
+the full design.
 
-- **Tab Tracker** -- listens to tab/window events and exports shared state
-- **Timer Engine** -- core state machine that tracks active time using timestamp-based tracking (survives MV3 service worker termination)
-- **Storage Manager** -- all `browser.storage.local` CRUD with a serialized operation queue to prevent race conditions
-- **Reset Manager** -- schedules per-domain daily resets using `browser.alarms`
-- **Notification Manager** -- dispatches browser notifications based on configurable rules
-- **Block Manager** -- handles grace periods, blocks domains, and intercepts navigation
-- **Focus Manager** -- starts, extends, restores and ends global focus sessions
-
-UI pages communicate with the background via typed messages (`browser.runtime.sendMessage`). The popup polls for live status updates every second.
+UI pages read `config`, `runtime` and `day:*` straight from storage through the
+shared `src/ui/store.svelte.ts`, run `evaluate()` themselves and re-render on
+storage changes. They never poll the background for data. The only messages
+they send are the commands in `src/core/messages.ts`: exemption, focus and
+backup import. A page that shows countdowns ticks its own clock once a second
+while visible.
 
 ## Releases
 
@@ -320,9 +319,10 @@ pnpm run bundle:firefox
 
 ## Known Limitations
 
-- **Storage versioning** -- storage is versioned and migrated automatically when the extension updates
-- **Badge staleness** -- the toolbar badge can be up to 30 seconds stale between tab events
-- **No keyboard shortcut** for pause/resume
+- **Dashboard in progress** -- only the per-rule range table exists today; the
+  full analytics dashboard is the next PR of this stack
+- **Settings still on the legacy model** -- the settings page is ported to the
+  core in the next step; popup, blocked page and dashboard already are
 - **Not published** -- the extension is not on any extension store; install via GitHub Releases or load from source
 
 ## License

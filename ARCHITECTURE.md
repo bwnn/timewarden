@@ -29,16 +29,27 @@ src/background/ the engine that runs the extension
   badge.ts      what the toolbar badge shows right now
   effects.ts    thin wrappers for redirect/notify/badge/alarm side effects
 src/test/       fake-browser.ts and test factories
+src/ui/         shared UI layer used by every page
+  store.svelte.ts  reactive read of config/runtime/days + evaluate()
+  store-data.ts    day merge and evaluation wiring (pure, tested)
+  page.ts          CSS, mount and theme
+  messages.ts      typed senders for the command union
+  block.ts         block-reason copy and time labels
+  components/      Button, Card, Dialog, Field, Toggle, DurationInput,
+                   TimeInput, Status, Meter
+src/popup, src/blocked, src/dashboard  pages on top of src/ui
 ```
 
 Every module in `src/core` is pure except `storage.ts`, which owns all
 `browser.storage` access. No core module imports from `src/lib`,
 `src/background` or any UI code. `src/background` depends only on `src/core`
-and the WebExtension APIs.
+and the WebExtension APIs. The UI depends only on `src/core` and its own
+`src/ui` layer.
 
-The legacy `src/lib/` modules and page code are still in place and still run;
-the UI is ported to the core on top of this background in the next PR of this
-stack.
+`src/lib/` remains only because the settings page still uses it; the settings
+port is the next step of this stack. The popup, blocked page and dashboard
+already run on `src/core` and the shared UI layer. Nothing outside
+`src/settings` and `src/lib` imports `$lib`.
 
 ## Data model
 
@@ -238,11 +249,57 @@ import is re-parsed and re-validated, flushes and stops all tracking, clears
 runtime except an active focus session, replaces config (and all day keys when
 asked), reloads state and reconciles.
 
-### The UI (next PR of this stack)
+### The UI
 
-The UI reads storage directly through a shared Svelte store, renders
-`evaluate()` and sends only the commands above. These sections land in the next
-PR of this stack; the core modules and this background are their contract.
+The UI never asks the background for data. Each page mounts a fresh
+`AppStore` (`src/ui/store.svelte.ts`) that reads `config`, `runtime` and every
+`day:*` key through `core/storage`, runs `evaluate()` itself and re-renders
+when storage changes. Day changes are merged by date, so a background flush
+never replaces the history the dashboard is showing. Pages that display
+countdowns construct the store with `{ tick: true }`: `now` advances once a
+second while `document.visibilityState === 'visible'` and stops while hidden.
+There is no polling of the background.
+
+`src/ui/page.ts` is the only page bootstrap: every `main.ts` is
+`mountPage(App)`. It imports `app.css`, mounts on `#app` and applies the theme
+from `config.settings.theme` (`dark` class on `<html>`), following OS preference
+changes while the setting is `system` and config changes written by the settings
+page.
+
+`src/ui/messages.ts` wraps `browser.runtime.sendMessage` with the discriminated
+union from `core/messages`, so each command gets its result type. These are the
+only writes the UI performs: `exempt.start`, `exempt.end`, `focus.start`,
+`focus.extend`, `focus.end` and `backup.import` (settings).
+
+`src/ui/components/` holds the shared primitives: `Button` (primary,
+secondary, danger, ghost; small or medium; disabled), `Card`, native `Dialog`
+(unique ids from `$props.id()`, focus moves in and returns on close, Escape
+cancels, optional type-to-confirm), `Field` (label, hint, error and a unique id
+passed to the input through a snippet parameter), accessible `Toggle`,
+`DurationInput` (hours + minutes to seconds, clamped), `TimeInput`, `Status`
+(loading/error with retry/empty) and `Meter`. Colour tokens (`--surface`,
+`--surface-muted`, `--border`, `--text`, `--text-muted`, `--primary`,
+`--danger`, `--warning`, `--success`, `--focus`, `--chart-1…5`, `--bar-empty`,
+`--overlay`) live in `src/app.css` with dark values under `.dark`; views use
+them through Tailwind arbitrary values, never a literal colour.
+
+Pages:
+
+- Popup — the active tab's rule via `ruleForUrl`: remaining today and this
+  week, why a day is capped by the weekly allowance, block reason and end time,
+  grace countdown. "Exempt this page" starts the delayed exemption, shows the
+  refusal reason as words, counts down while pending and shows the remaining
+  allowance with End while active. Focus control starts 25/50/custom minutes,
+  extends by 25 and ends only after the 15-second hold. A compact list shows
+  every enabled rule with today's used/budget.
+- Blocked page — one layout. `rule` and `url` come from the query string; the
+  heading and explanation come from the single block-reason table in
+  `src/ui/block.ts`. It shows the end time and countdown, today's used time,
+  visits and sessions, and switches to "Available again" with a link back to
+  the original URL when the block lifts while the page is open.
+- Dashboard — currently a minimal per-rule table (7/14/30 days: today, range
+  total, average per day, blocks, rule id with copy). The full dashboard lands
+  in the next PR.
 
 ## Tests
 
@@ -253,5 +310,8 @@ validate, backup round-trips, formatting and storage against
 the same fake browser and an injected clock: tracking transitions, audible and
 idle counting, shared budgets, grace → block → redirect, schedules, focus,
 exemption, notification firing once across a restart, rollover and pruning,
-config changes and backup import. `pnpm bench` runs `evaluate.bench.ts` with
-1000 rules × 3 patterns, 30 days of data and 20 tracked rules.
+config changes and backup import. UI view models — the store's day merge and
+evaluation wiring, block-reason copy, popup rows and dashboard aggregation —
+are plain `.ts` modules next to their pages and are unit-tested the same way.
+`pnpm bench` runs `evaluate.bench.ts` with 1000 rules × 3 patterns, 30 days of
+data and 20 tracked rules.
