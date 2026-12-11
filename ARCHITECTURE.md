@@ -36,8 +36,9 @@ src/ui/         shared UI layer used by every page
   messages.ts      typed senders for the command union
   block.ts         block-reason copy and time labels
   components/      Button, Card, Dialog, Field, Toggle, DurationInput,
-                   TimeInput, Status, Meter
-src/popup, src/blocked, src/dashboard  pages on top of src/ui
+                   TimeInput, Status, Meter, PatternListEditor,
+                   ThresholdListEditor, ScheduleEditor
+src/popup, src/settings, src/blocked, src/dashboard  pages on top of src/ui
 ```
 
 Every module in `src/core` is pure except `storage.ts`, which owns all
@@ -46,10 +47,10 @@ Every module in `src/core` is pure except `storage.ts`, which owns all
 and the WebExtension APIs. The UI depends only on `src/core` and its own
 `src/ui` layer.
 
-`src/lib/` remains only because the settings page still uses it; the settings
-port is the next step of this stack. The popup, blocked page and dashboard
-already run on `src/core` and the shared UI layer. Nothing outside
-`src/settings` and `src/lib` imports `$lib`.
+`src/lib/` has been deleted. Every page is a thin Svelte view over `src/ui`;
+page-specific pure view models (popup rows and exemption states, block copy,
+dashboard aggregation, settings rule drafts and field-error lookup) sit next to
+their page as plain `.ts` modules. Nothing imports `$lib`.
 
 ## Data model
 
@@ -83,6 +84,10 @@ must stop tracking first. Everything else follows the table.
 `loadDays`/`saveDays`/`removeDays`, `dayKey`, `emptyDay`, `emptyRuleDay` and
 `onStorageChange`, which turns local changes into a typed
 `{ config?, runtime?, days? }` callback.
+
+The engine also writes one `storage.session` key, `engineSession`. Firefox
+clears `storage.session` when the browser exits but keeps it across event-page
+unloads, so its presence tells a resumed page apart from a browser restart.
 
 ## Day and week periods
 
@@ -189,6 +194,15 @@ memoized and every entry point awaits it, so the first event of a page load
 loads config/runtime, recovers tabs and the focused window, reads the idle
 state and reconciles before anything else runs.
 
+Initialization calls `dropStaleSessions` before that first reconcile. Persisted
+tracking survives an event-page unload, but it must not credit time from before
+a browser restart or across a machine sleep. The `storage.session` marker tells
+the two apart: when it is missing this is a new browser session, so every
+persisted session ends at its last flush; when it is present the gap is only
+credited up to `MAX_RESUME_GAP_MS` (5 minutes), because the 30-second flush
+alarm wakes the page well within that and a longer gap means the machine slept.
+Nothing past the last flush is counted.
+
 Every event becomes a command appended to a single promise-chain queue.
 Commands never await the queue from inside, so there is no re-entrancy and no
 interleaving between an event's read and its write. The background is the sole
@@ -277,11 +291,13 @@ secondary, danger, ghost; small or medium; disabled), `Card`, native `Dialog`
 cancels, optional type-to-confirm), `Field` (label, hint, error and a unique id
 passed to the input through a snippet parameter), accessible `Toggle`,
 `DurationInput` (hours + minutes to seconds, clamped), `TimeInput`, `Status`
-(loading/error with retry/empty) and `Meter`. Colour tokens (`--surface`,
-`--surface-muted`, `--border`, `--text`, `--text-muted`, `--primary`,
-`--danger`, `--warning`, `--success`, `--focus`, `--chart-1…5`, `--bar-empty`,
-`--overlay`) live in `src/app.css` with dark values under `.dark`; views use
-them through Tailwind arbitrary values, never a literal colour.
+(loading/error with retry/empty), `Meter`, and the reusable editors
+`PatternListEditor`, `ThresholdListEditor` and `ScheduleEditor`. Colour tokens
+(`--surface`, `--surface-muted`, `--border`, `--text`, `--text-muted`,
+`--primary`, `--danger`, `--warning`, `--success`, `--focus`, `--chart-1…5`,
+`--bar-empty`, `--overlay`) live in `src/app.css` with dark values under
+`.dark`; views use them through Tailwind arbitrary values, never a literal
+colour.
 
 Pages:
 
@@ -297,6 +313,16 @@ Pages:
   `src/ui/block.ts`. It shows the end time and countdown, today's used time,
   visits and sessions, and switches to "Available again" with a link back to
   the original URL when the block lifts while the page is open.
+- Settings — one draft of the whole `Config`, saved with `saveConfig` after
+  `validateConfig`; validation errors appear next to their field and a failed
+  write stays visible. General: reset time, week start, grace, exemption
+  allowance and countdown, theme. Default notifications: master switch plus the
+  daily and weekly threshold lists. Rules: one card per rule with today's
+  usage, add/edit/disable/delete, and a rule editor for name, patterns, daily
+  and optional weekly limit, blocked hours and per-rule notification overrides.
+  Disabling or deleting a rule that has activity today requires typing its name
+  in the dialog. Backup: export with optional history, import with a parsed
+  preview and confirmation via the `backup.import` command.
 - Dashboard — currently a minimal per-rule table (7/14/30 days: today, range
   total, average per day, blocks, rule id with copy). The full dashboard lands
   in the next PR.
@@ -311,7 +337,8 @@ the same fake browser and an injected clock: tracking transitions, audible and
 idle counting, shared budgets, grace → block → redirect, schedules, focus,
 exemption, notification firing once across a restart, rollover and pruning,
 config changes and backup import. UI view models — the store's day merge and
-evaluation wiring, block-reason copy, popup rows and dashboard aggregation —
-are plain `.ts` modules next to their pages and are unit-tested the same way.
+evaluation wiring, block-reason copy, popup rows, dashboard aggregation and the
+settings rule draft, schedule summaries and field-error lookup — are plain
+`.ts` modules next to their pages and are unit-tested the same way.
 `pnpm bench` runs `evaluate.bench.ts` with 1000 rules × 3 patterns, 30 days of
 data and 20 tracked rules.
