@@ -2,8 +2,10 @@
 import type { Evaluation } from '$core/evaluate';
 import { formatDuration } from '$core/format';
 import type { Config } from '$core/model';
+import Badge from '../../ui/components/Badge.svelte';
 import Meter from '../../ui/components/Meter.svelte';
 import { ruleSummaries } from '../view';
+import PopupSection from './PopupSection.svelte';
 
 interface Props {
     config: Config;
@@ -16,34 +18,32 @@ let { config, evaluation, currentRuleId }: Props = $props();
 const rows = $derived(ruleSummaries(config, evaluation));
 </script>
 
-<section class="px-3 py-2">
-    <h2 class="px-1 pb-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-        Rules today
-    </h2>
-
+<PopupSection title="Today">
     {#if rows.length === 0}
-        <p class="px-1 py-2 text-sm text-[var(--text-muted)]">No enabled rules yet.</p>
+        <p class="text-sm text-[var(--text-muted)]">No enabled rules yet.</p>
     {:else}
-        <ul class="space-y-1.5">
+        <ul class="-mx-2">
             {#each rows as row (row.id)}
                 <li
-                    class="rounded-lg px-2 py-1.5 {row.id === currentRuleId
+                    class="rounded-lg px-2 py-2 {row.id === currentRuleId
                         ? 'bg-[var(--surface-muted)]'
                         : ''}"
                 >
-                    <div class="flex items-baseline justify-between gap-2">
-                        <span class="truncate text-xs font-medium text-[var(--text)]">
-                            {row.name}
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex min-w-0 items-center gap-2">
+                            <span class="truncate text-sm font-medium text-[var(--text)]">
+                                {row.name}
+                            </span>
                             {#if row.blocked}
-                                <span class="font-normal text-[var(--danger)]">· blocked</span>
+                                <Badge tone="danger">Blocked</Badge>
                             {/if}
-                        </span>
-                        <span class="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">
+                        </div>
+                        <span class="shrink-0 text-xs tabular-nums text-[var(--text-muted)]">
                             {formatDuration(row.usedSeconds, 'short')} /
                             {formatDuration(row.budgetSeconds, 'short')}
                         </span>
                     </div>
-                    <div class="mt-1">
+                    <div class="mt-1.5">
                         <Meter
                             value={row.usedSeconds}
                             max={row.budgetSeconds}
@@ -55,4 +55,4 @@ const rows = $derived(ruleSummaries(config, evaluation));
             {/each}
         </ul>
     {/if}
-</section>
+</PopupSection>

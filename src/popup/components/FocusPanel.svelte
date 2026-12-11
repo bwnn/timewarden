@@ -9,9 +9,14 @@ import {
 } from '$core/focus';
 import { formatDuration, formatTime } from '$core/format';
 import type { Focus } from '$core/model';
+import Badge from '../../ui/components/Badge.svelte';
 import Button from '../../ui/components/Button.svelte';
+import Icon from '../../ui/components/Icon.svelte';
+import Input from '../../ui/components/Input.svelte';
+import Meter from '../../ui/components/Meter.svelte';
 import { send } from '../../ui/messages';
 import { focusView } from '../view';
+import PopupSection from './PopupSection.svelte';
 
 interface Props {
     focus: Focus | null;
@@ -30,6 +35,8 @@ let endEarlyButton = $state<{ focus(): void } | null>(null);
 
 const view = $derived(focusView(focus, now));
 const holding = $derived(holdSeconds !== null);
+const focusElapsed = $derived(focus ? Math.max(0, now - focus.startedAt) / 1_000 : 0);
+const focusTotal = $derived(focus ? Math.max(0, focus.endsAt - focus.startedAt) / 1_000 : 0);
 
 $effect(() => {
     // Focus ended elsewhere (its alarm or another popup): drop any hold.
@@ -113,33 +120,40 @@ function startCustom(): void {
 onDestroy(clearHold);
 </script>
 
-<section class="border-b border-[var(--border)] px-4 py-3" aria-labelledby="focus-heading">
-    <div class="mb-2 flex items-center justify-between">
-        <h2
-            id="focus-heading"
-            class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
-        >
-            Focus
-        </h2>
+<PopupSection title="Focus" id="focus-heading">
+    {#snippet meta()}
         {#if view.active}
-            <span class="text-[11px] font-medium text-[var(--focus)]">All rules blocked</span>
+            <Badge tone="focus">All rules blocked</Badge>
         {/if}
-    </div>
+    {/snippet}
 
     {#if view.active && focus}
-        <div class="rounded-lg border border-[var(--focus)] bg-[var(--surface-muted)] p-2.5">
-            <p class="text-sm font-semibold text-[var(--text)]">
-                Focus mode · ends {formatTime(focus.endsAt)}
-            </p>
-            <p class="mt-0.5 text-xs text-[var(--text-muted)]">
-                {formatDuration(view.remainingSeconds, 'clock')} left
-            </p>
+        <div class="rounded-lg border border-[var(--focus)] bg-[var(--focus-soft)] p-3">
+            <div class="flex items-center justify-between gap-2">
+                <p class="flex items-center gap-1.5 text-sm font-semibold">
+                    <span class="text-[var(--focus)]"><Icon name="target" size={16} /></span>
+                    Until {formatTime(focus.endsAt)}
+                </p>
+                <p class="text-lg font-semibold tabular-nums">
+                    {formatDuration(view.remainingSeconds, 'clock')}
+                </p>
+            </div>
 
-            <div class="mt-2 flex flex-wrap items-center gap-2">
+            <div class="mt-2.5">
+                <Meter
+                    value={focusElapsed}
+                    max={focusTotal}
+                    label="Focus session elapsed"
+                    tone="focus"
+                />
+            </div>
+
+            <div class="mt-3 flex gap-2">
                 <Button
                     bind:this={endEarlyButton}
                     variant="secondary"
                     size="sm"
+                    class="w-0 grow"
                     disabled={busy || holding}
                     label="End focus mode early (requires a {FOCUS_END_HOLD_SECONDS} second hold)"
                     onclick={beginHold}
@@ -149,15 +163,16 @@ onDestroy(clearHold);
                 <Button
                     variant="primary"
                     size="sm"
+                    class="w-0 grow"
                     disabled={busy || holding}
                     label="Extend focus mode by {FOCUS_EXTEND_MINUTES} minutes"
                     onclick={extend}
                 >
-                    Extend +{FOCUS_EXTEND_MINUTES}m
+                    Extend
                 </Button>
             </div>
 
-            <div class="mt-2 min-h-5 flex items-center justify-between gap-2" aria-live="polite">
+            <div class="mt-2 flex min-h-8 items-center justify-between gap-2" aria-live="polite">
                 {#if holding}
                     <span class="text-xs font-medium text-[var(--warning)]">
                         Ending focus in {holdSeconds}s…
@@ -171,63 +186,62 @@ onDestroy(clearHold);
                         Cancel
                     </Button>
                 {:else}
-                    <span class="text-[11px] text-[var(--text-muted)]">
+                    <span class="text-xs text-[var(--text-muted)]">
                         Ending early needs a {FOCUS_END_HOLD_SECONDS}-second hold.
                     </span>
                 {/if}
             </div>
         </div>
     {:else}
-        <fieldset class="flex flex-wrap gap-1.5">
+        <fieldset class="flex items-center gap-2">
             <legend class="sr-only">Start focus mode</legend>
             <Button
+                variant="secondary"
                 size="sm"
                 disabled={busy}
                 label="Start focus mode for 25 minutes"
                 onclick={() => start(25)}
             >
-                25m
+                25 min
             </Button>
             <Button
+                variant="secondary"
                 size="sm"
                 disabled={busy}
                 label="Start focus mode for 50 minutes"
                 onclick={() => start(50)}
             >
-                50m
+                50 min
             </Button>
-        </fieldset>
 
-        <form
-            class="mt-2 flex items-end gap-2"
-            onsubmit={(event) => {
-                event.preventDefault();
-                startCustom();
-            }}
-        >
-            <div class="flex-1">
-                <label
-                    for="focus-custom-minutes"
-                    class="block text-[11px] font-medium text-[var(--text-muted)]"
-                >
-                    Custom minutes ({MIN_FOCUS_MINUTES}–{MAX_FOCUS_MINUTES})
-                </label>
-                <input
+            <form
+                class="flex min-w-0 flex-1 items-center gap-2"
+                onsubmit={(event) => {
+                    event.preventDefault();
+                    startCustom();
+                }}
+            >
+                <Input
                     id="focus-custom-minutes"
                     type="number"
+                    size="sm"
+                    suffix="min"
                     min={MIN_FOCUS_MINUTES}
                     max={MAX_FOCUS_MINUTES}
-                    step="1"
+                    step={1}
                     bind:value={customMinutes}
                     disabled={busy}
-                    class="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)] disabled:opacity-50"
-                >
-            </div>
-            <Button type="submit" size="sm" disabled={busy}>Start</Button>
-        </form>
+                    label="Custom focus length in minutes ({MIN_FOCUS_MINUTES}–{MAX_FOCUS_MINUTES})"
+                    class="min-w-0 flex-1"
+                />
+                <Button type="submit" size="sm" disabled={busy}>Start</Button>
+            </form>
+        </fieldset>
+
+        <p class="mt-2 text-xs text-[var(--text-muted)]">Focus blocks every rule until it ends.</p>
     {/if}
 
     {#if errorMessage}
-        <p class="mt-2 text-[11px] text-[var(--danger)]" role="alert">{errorMessage}</p>
+        <p class="mt-2 text-xs text-[var(--danger)]" role="alert">{errorMessage}</p>
     {/if}
-</section>
+</PopupSection>

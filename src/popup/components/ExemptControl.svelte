@@ -1,8 +1,10 @@
 <script lang="ts">
 import { formatDuration } from '$core/format';
+import Badge from '../../ui/components/Badge.svelte';
 import Button from '../../ui/components/Button.svelte';
 import { send } from '../../ui/messages';
 import { EXEMPT_REFUSAL_TEXT, type ExemptionView } from '../view';
+import PopupSection from './PopupSection.svelte';
 
 interface Props {
     tabId: number | null;
@@ -44,34 +46,33 @@ async function endExemption(): Promise<void> {
 </script>
 
 {#if ruleId}
-    <section class="border-b border-[var(--border)] px-4 py-3">
-        <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Exempt this page
-            </h2>
-            <span class="text-[11px] text-[var(--text-muted)]">
-                {formatDuration(allowanceLeftSeconds, 'short')} left today
-            </span>
-        </div>
-
+    <PopupSection
+        title="Exempt this page"
+        meta="{formatDuration(allowanceLeftSeconds, 'short')} left today"
+    >
         {#if view.kind === 'active'}
-            <div class="mt-2 flex items-center justify-between gap-2">
-                <p class="text-sm font-medium text-[var(--success)]" role="status">
-                    Exempt — {formatDuration(view.allowanceLeftSeconds, 'short')} left
-                </p>
+            <div class="flex min-h-8 items-center justify-between gap-3">
+                <div class="flex items-center gap-2" role="status">
+                    <Badge tone="success" dot>Exempt</Badge>
+                    <span class="text-sm tabular-nums"
+                        >{formatDuration(view.allowanceLeftSeconds, 'short')} left</span
+                    >
+                </div>
                 <Button variant="secondary" size="sm" disabled={busy} onclick={endExemption}>
                     End
                 </Button>
             </div>
         {:else if view.kind === 'pending'}
-            <div class="mt-2 flex items-center justify-between gap-2" aria-live="polite">
-                <p class="text-sm text-[var(--warning)]">Exempting in {view.startsInSeconds}s…</p>
+            <div class="flex min-h-8 items-center justify-between gap-3" aria-live="polite">
+                <span class="text-sm text-[var(--warning)]"
+                    >Exempting in {view.startsInSeconds}s…</span
+                >
                 <Button variant="secondary" size="sm" disabled={busy} onclick={endExemption}>
                     Cancel
                 </Button>
             </div>
         {:else if view.kind === 'other'}
-            <p class="mt-2 text-sm text-[var(--text-muted)]">
+            <p class="text-sm text-[var(--text-muted)]">
                 Another page is exempt. End it here before exempting this one.
             </p>
             <div class="mt-2">
@@ -80,15 +81,20 @@ async function endExemption(): Promise<void> {
                 </Button>
             </div>
         {:else}
-            <div class="mt-2">
-                <Button size="sm" disabled={busy} onclick={startExemption}>
-                    Exempt this page
-                </Button>
-            </div>
+            <Button
+                variant="secondary"
+                size="sm"
+                block
+                icon="hourglass"
+                disabled={busy}
+                onclick={startExemption}
+            >
+                Exempt this page
+            </Button>
         {/if}
 
         {#if refusal}
-            <p class="mt-2 text-[11px] text-[var(--danger)]" role="alert">{refusal}</p>
+            <p class="mt-2 text-xs text-[var(--danger)]" role="alert">{refusal}</p>
         {/if}
-    </section>
+    </PopupSection>
 {/if}
