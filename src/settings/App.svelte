@@ -1,400 +1,304 @@
 <script lang="ts">
 import { onDestroy, onMount } from 'svelte';
-import { getWeekStartDate, ruleWeeklyUsage } from '$lib/budget';
-import {
-    getDashboardData,
-    removeDomain as removeDomainMsg,
-    removeGroup as removeGroupMsg,
-    saveDomainConfig as saveDomainConfigMsg,
-    saveGlobalSettings as saveGlobalSettingsMsg,
-    saveGroup as saveGroupMsg,
-} from '$lib/messaging';
-import { applyTheme, initTheme } from '$lib/theme';
-import type {
-    DailyUsage,
-    DayOfWeek,
-    DomainConfig,
-    GlobalSettings as GlobalSettingsType,
-    SiteGroup,
-} from '$lib/types';
-import { getCurrentPeriodDate } from '$lib/utils';
-import BackupRestore from './components/BackupRestore.svelte';
-import ConfirmDialog from './components/ConfirmDialog.svelte';
-import DestructiveConfirmDialog from './components/DestructiveConfirmDialog.svelte';
-import DomainCard from './components/DomainCard.svelte';
-import DomainConfigEditor from './components/DomainConfigEditor.svelte';
-import GlobalSettingsComp from './components/GlobalSettings.svelte';
-import GroupsEditor from './components/GroupsEditor.svelte';
+import { newRule } from '$core/defaults';
+import { formatDuration } from '$core/format';
+import type { Config, Rule } from '$core/model';
+import { saveConfig } from '$core/storage';
+import { type FieldError, validateConfig } from '$core/validate';
+import Button from '../ui/components/Button.svelte';
+import Card from '../ui/components/Card.svelte';
+import Dialog from '../ui/components/Dialog.svelte';
+import Status from '../ui/components/Status.svelte';
+import { AppStore } from '../ui/store.svelte';
+import BackupSection from './components/BackupSection.svelte';
+import GeneralSection from './components/GeneralSection.svelte';
+import NotificationsSection from './components/NotificationsSection.svelte';
+import RuleCard from './components/RuleCard.svelte';
+import RuleEditor from './components/RuleEditor.svelte';
+import { firstErrorUnder, usedTodaySeconds } from './draft';
 
-// -- State ---------------------------------------------------------
+const store = new AppStore();
 
-let domains = $state<DomainConfig[]>([]);
-let settings = $state<GlobalSettingsType>({
-    resetTime: '00:00',
-    notificationsEnabled: true,
-    gracePeriodSeconds: 60,
-    theme: 'system',
-    weekStartDay: '1',
-    notificationRules: [],
-});
-let usageData = $state<DailyUsage[]>([]);
-let groups = $state<SiteGroup[]>([]);
-let loading = $state(true);
-let loadError = $state('');
-let cleanupTheme: (() => void) | null = null;
+let draft = $state<Config | null>(null);
+let attempted = $state(false);
+let saving = $state(false);
+let saveError = $state<string | null>(null);
+let editing = $state<{ index: number; isNew: boolean; token: number } | null>(null);
+let nextToken = 0;
 
-// UI state
-let showAddForm = $state(false);
-let selectedDomain = $state<string | null>(null);
-let showDeleteConfirm = $state(false);
-let deletingDomain = $state<string | null>(null);
-let showDestructiveToggle = $state(false);
-let destructiveToggleDomain = $state<string | null>(null);
+let pending = $state<{ kind: 'delete' | 'disable'; index: number } | null>(null);
+let confirmOpen = $state(false);
 
-// -- Derived -------------------------------------------------------
-
-let existingDomains = $derived(domains.map((d) => d.domain));
-
-// Lock detection: determine if the current period has started for the selected domain
-let lockedDay = $derived.by((): DayOfWeek | null => {
-    if (!selectedDomain) return null;
-
-    const originalConfig = domains.find((d) => d.domain === selectedDomain);
-    if (!originalConfig) return null;
-
-    const periodDate = getCurrentPeriodDate(originalConfig, settings.resetTime);
-    const daily = usageData.find((u) => u.date === periodDate);
-    const domainUsage = daily?.domains.find((d) => d.domain === selectedDomain);
-
-    if (!domainUsage) return null;
-
-    const parts = periodDate.split('-').map(Number);
-    const periodDateObj = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
-    return String(periodDateObj.getDay()) as DayOfWeek;
+const validation = $derived(draft ? validateConfig(draft) : null);
+const errors: FieldError[] = $derived(
+    attempted && validation && !validation.ok ? validation.errors : [],
+);
+const dirty = $derived(draft !== null && JSON.stringify(draft) !== JSON.stringify(store.config));
+const pendingRule = $derived(pending && draft ? (draft.rules[pending.index] ?? null) : null);
+const pendingFriction = $derived.by(() => {
+    if (pendingRule === null) return false;
+    return storedTodaySeconds(pendingRule.id) > 0;
 });
 
-// Session-active lock: checks if a DomainUsage entry exists for the current period
-function isDomainLocked(domain: string): boolean {
-    const config = domains.find((d) => d.domain === domain);
-    if (!config) return false;
-    const periodDate = getCurrentPeriodDate(config, settings.resetTime);
-    const daily = usageData.find((u) => u.date === periodDate);
-    return daily?.domains.some((d) => d.domain === domain) ?? false;
+const confirmMessage = $derived.by(() => {
+    if (pending === null || pendingRule === null) return '';
+    const used = storedTodaySeconds(pendingRule.id);
+    const activity = used > 0 ? ` It has ${formatDuration(used, 'short')} of activity today.` : '';
+    if (pending.kind === 'delete') {
+        return `Delete “${pendingRule.name}”? Its usage history stays, but the rule and its patterns are removed.${activity}`;
+    }
+    return `Disable “${pendingRule.name}”? It stops counting and blocking.${activity}`;
+});
+
+onMount(() => {
+    void store.load().then(() => resetDraft());
+});
+
+onDestroy(() => store.destroy());
+
+function resetDraft(): void {
+    draft = structuredClone($state.snapshot(store.config));
+    attempted = false;
+    saveError = null;
+    editing = null;
 }
 
-// -- Data Loading --------------------------------------------------
+function reload(): void {
+    void store.load().then(() => resetDraft());
+}
 
-onMount(async () => {
-    await loadData();
-});
+function usedToday(ruleId: string): number {
+    return usedTodaySeconds(store.days, store.evaluation, ruleId);
+}
 
-onDestroy(() => {
-    if (cleanupTheme) cleanupTheme();
-});
+/** Persisted counting only: the friction rule is about recorded activity. */
+function storedTodaySeconds(ruleId: string): number {
+    const today = store.evaluation.today;
+    return store.days.find((day) => day.date === today)?.rules[ruleId]?.seconds ?? 0;
+}
 
-async function loadData() {
+async function save(): Promise<void> {
+    if (!draft) return;
+    attempted = true;
+    const result = validateConfig(draft);
+    if (!result.ok) return;
+
+    saving = true;
+    saveError = null;
     try {
-        loading = true;
-        loadError = '';
-        const data = await getDashboardData('30d');
-        domains = data.domains;
-        settings = data.settings;
-        usageData = data.usage;
-        groups = data.groups;
-
-        // Initialize theme from settings
-        if (!cleanupTheme) {
-            cleanupTheme = initTheme(settings.theme);
-        } else {
-            applyTheme(settings.theme);
-        }
-    } catch (e) {
-        loadError = 'Failed to load settings. Please try refreshing the page.';
-        console.error('[TimeWarden] Failed to load settings:', e);
-        if (!cleanupTheme) {
-            cleanupTheme = initTheme('system');
-        }
+        await saveConfig(result.value);
+        draft = structuredClone(result.value);
+        attempted = false;
+    } catch (value) {
+        saveError = value instanceof Error ? value.message : 'Could not save your changes.';
     } finally {
-        loading = false;
+        saving = false;
     }
 }
 
-// -- Handlers: Global Settings -------------------------------------
-
-async function handleSaveGlobalSettings(newSettings: GlobalSettingsType) {
-    // Let failures propagate so GlobalSettings can show an inline error and
-    // keep the pending edits instead of pretending the save succeeded.
-    await saveGlobalSettingsMsg(newSettings);
-    settings = newSettings;
-    applyTheme(newSettings.theme);
+function startEditing(index: number, isNew = false): void {
+    nextToken += 1;
+    editing = { index, isNew, token: nextToken };
 }
 
-// -- Handlers: Domain Selection ------------------------------------
-
-function handleSelectDomain(domain: string) {
-    if (selectedDomain === domain) {
-        selectedDomain = null;
-    } else {
-        selectedDomain = domain;
-        showAddForm = false;
+function closeEditor(): void {
+    if (!draft || !editing) return;
+    const { index, isNew } = editing;
+    if (isNew) {
+        draft.rules = draft.rules.filter((_, current) => current !== index);
     }
+    editing = null;
 }
 
-async function handleToggleDomain(domain: string, enabled: boolean) {
-    // If disabling a domain with an active session, require destructive confirmation
-    if (!enabled && isDomainLocked(domain)) {
-        destructiveToggleDomain = domain;
-        showDestructiveToggle = true;
+function applyRule(rule: Rule): void {
+    if (!draft || !editing) return;
+    const index = editing.index;
+    draft.rules = draft.rules.map((existing, current) => (current === index ? rule : existing));
+    editing = null;
+    attempted = false;
+}
+
+function addRule(): void {
+    if (!draft) return;
+    draft.rules = [...draft.rules, newRule(Date.now())];
+    startEditing(draft.rules.length - 1, true);
+    attempted = false;
+}
+
+function toggleRule(index: number): void {
+    if (!draft) return;
+    draft.rules = draft.rules.map((rule, current) =>
+        current === index ? { ...rule, enabled: !rule.enabled } : rule,
+    );
+    attempted = false;
+}
+
+function requestToggle(index: number): void {
+    if (!draft) return;
+    const rule = draft.rules[index];
+    if (!rule) return;
+    if (rule.enabled && storedTodaySeconds(rule.id) > 0) {
+        pending = { kind: 'disable', index };
+        confirmOpen = true;
         return;
     }
-    await doToggleDomain(domain, enabled);
+    toggleRule(index);
 }
 
-async function doToggleDomain(domain: string, enabled: boolean) {
-    const config = domains.find((d) => d.domain === domain);
-    if (!config) return;
+function requestDelete(index: number): void {
+    pending = { kind: 'delete', index };
+    confirmOpen = true;
+}
 
-    const updated = { ...$state.snapshot(config), enabled } as DomainConfig;
-    try {
-        await saveDomainConfigMsg(updated);
-        domains = domains.map((d) => (d.domain === domain ? updated : d));
-    } catch (e) {
-        console.error('[TimeWarden] Failed to toggle domain:', e);
+function deleteRule(index: number): void {
+    if (!draft) return;
+    draft.rules = draft.rules.filter((_, current) => current !== index);
+    if (editing !== null) {
+        if (editing.index === index) editing = null;
+        else if (editing.index > index) editing = { ...editing, index: editing.index - 1 };
     }
+    attempted = false;
 }
 
-function handleDestructiveToggleConfirm() {
-    if (destructiveToggleDomain) {
-        doToggleDomain(destructiveToggleDomain, false);
-    }
-    showDestructiveToggle = false;
-    destructiveToggleDomain = null;
+function confirmPending(): void {
+    if (pending === null) return;
+    if (pending.kind === 'delete') deleteRule(pending.index);
+    else toggleRule(pending.index);
+    pending = null;
 }
 
-// -- Handlers: Add / Save / Delete ---------------------------------
-
-async function handleAddDomain(config: DomainConfig) {
-    await saveDomainConfigMsg(config);
-    domains = [...domains, config];
-    showAddForm = false;
-}
-
-async function handleSaveEdit(config: DomainConfig) {
-    // Preserve the canonical enabled state from the domains array
-    // (the toggle switch may have changed it while the editor was open)
-    const currentDomain = domains.find((d) => d.domain === config.domain);
-    const toSave = { ...config, enabled: currentDomain?.enabled ?? config.enabled };
-    await saveDomainConfigMsg(toSave);
-    domains = domains.map((d) => (d.domain === toSave.domain ? toSave : d));
-}
-
-function handleShowAdd() {
-    showAddForm = true;
-    selectedDomain = null;
-}
-
-function handleInlineDelete(domain: string) {
-    deletingDomain = domain;
-    showDeleteConfirm = true;
-}
-
-async function handleDeleteDomain() {
-    const domain = deletingDomain;
-    if (!domain) return;
-    try {
-        await removeDomainMsg(domain);
-        domains = domains.filter((d) => d.domain !== domain);
-        // The background also removes the rule from its group.
-        groups = groups.map((group) => ({
-            ...group,
-            members: group.members.filter((member) => member !== domain),
-        }));
-        if (selectedDomain === domain) {
-            selectedDomain = null;
-        }
-        showDeleteConfirm = false;
-        deletingDomain = null;
-    } catch (e) {
-        console.error('[TimeWarden] Failed to delete domain:', e);
-    }
-}
-
-// -- Handlers: Site Groups -----------------------------------------
-
-/** Whether a rule has usage in the week containing its current period. */
-function hasUsageThisWeek(rule: string): boolean {
-    const config = domains.find((d) => d.domain === rule);
-    if (!config) return false;
-
-    const now = new Date();
-    const periodDate = getCurrentPeriodDate(config, settings.resetTime, now);
-    const weekStart = getWeekStartDate(periodDate, settings.weekStartDay ?? '1');
-    return ruleWeeklyUsage(usageData, rule, weekStart, periodDate) > 0;
-}
-
-function groupHasUsage(group: SiteGroup): boolean {
-    return group.members.some((member) => hasUsageThisWeek(member));
-}
-
-async function handleSaveGroup(group: SiteGroup) {
-    await saveGroupMsg(group);
-    const exists = groups.some((candidate) => candidate.id === group.id);
-    groups = exists
-        ? groups.map((candidate) => (candidate.id === group.id ? group : candidate))
-        : [...groups, group];
-}
-
-async function handleRemoveGroup(id: string) {
-    await removeGroupMsg(id);
-    groups = groups.filter((group) => group.id !== id);
+function closeConfirm(): void {
+    pending = null;
 }
 </script>
 
-<div class="min-h-screen bg-gray-50 dark:bg-gray-900">
-    <div class="max-w-2xl mx-auto px-4 py-8">
-        <!-- Header -->
-        <header class="mb-8">
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">TimeWarden Settings</h1>
-            <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                Configure time limits for websites
+<main class="min-h-screen bg-[var(--surface)] text-[var(--text)]">
+    <div class="mx-auto max-w-3xl px-4 py-8 pb-28">
+        <header>
+            <h1 class="text-xl font-semibold">TimeWarden settings</h1>
+            <p class="mt-1 text-sm text-[var(--text-muted)]">
+                Rules, limits, blocked hours, notifications and backups.
             </p>
         </header>
 
-        {#if loading}
-            <div class="text-center py-12" role="status" aria-label="Loading">
-                <p class="text-gray-500 dark:text-gray-400">Loading settings...</p>
-            </div>
-        {:else if loadError}
-            <div
-                class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
-                role="alert"
-            >
-                <p class="text-sm text-red-700 dark:text-red-400">{loadError}</p>
-                <button
-                    type="button"
-                    onclick={loadData}
-                    class="mt-2 text-sm text-red-600 dark:text-red-400 underline hover:text-red-800 dark:hover:text-red-300"
-                >
-                    Try again
-                </button>
-            </div>
-        {:else}
-            <div class="space-y-8">
-                <!-- Global Settings -->
-                <GlobalSettingsComp {settings} onsave={handleSaveGlobalSettings} />
+        <div class="mt-6">
+            <Status loading={store.loading} error={store.error} onretry={reload}>
+                {#if draft}
+                    <div class="space-y-6">
+                        <GeneralSection bind:settings={draft.settings} {errors} />
+                        <NotificationsSection bind:settings={draft.settings} {errors} />
 
-                <!-- Backup & Restore -->
-                <BackupRestore onimported={loadData} />
+                        <Card title="Rules">
+                            {#snippet actions()}
+                                <Button size="sm" onclick={addRule}>Add rule</Button>
+                            {/snippet}
 
-                <!-- Tracked Domains -->
-                <section aria-label="Tracked Domains">
-                    <div class="flex items-center justify-between mb-4">
-                        <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                            Tracked Domains
-                        </h2>
-                        {#if !showAddForm}
-                            <button
-                                type="button"
-                                onclick={handleShowAdd}
-                                class="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 rounded-md hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
-                            >
-                                <span class="text-lg leading-none">+</span> Add Domain
-                            </button>
-                        {/if}
+                            {#if draft.rules.length === 0}
+                                <p class="py-2 text-sm text-[var(--text-muted)]">
+                                    No rules yet. Add one to start tracking a site.
+                                </p>
+                            {:else}
+                                <ul class="space-y-3">
+                                    {#each draft.rules as rule, index (rule.id)}
+                                        <li>
+                                            <RuleCard
+                                                {rule}
+                                                usedSeconds={usedToday(rule.id)}
+                                                budgetSeconds={store.evaluation.rules[rule.id]
+                                                    ?.todayBudgetSeconds ?? null}
+                                                editing={editing?.index === index}
+                                                error={editing?.index === index
+                                                    ? undefined
+                                                    : firstErrorUnder(errors, `rules.${index}`)}
+                                                onedit={() =>
+                                                    editing?.index === index
+                                                        ? closeEditor()
+                                                        : startEditing(index)}
+                                                ontoggle={() => requestToggle(index)}
+                                                ondelete={() => requestDelete(index)}
+                                            />
+
+                                            {#if editing?.index === index}
+                                                {#key editing.token}
+                                                    <div class="mt-2">
+                                                        <RuleEditor
+                                                            {rule}
+                                                            defaults={draft.settings.notifications}
+                                                            otherRules={draft.rules.filter(
+                                                                (_, current) => current !== index,
+                                                            )}
+                                                            onsave={applyRule}
+                                                            oncancel={closeEditor}
+                                                        />
+                                                    </div>
+                                                {/key}
+                                            {/if}
+                                        </li>
+                                    {/each}
+                                </ul>
+                            {/if}
+                        </Card>
+
+                        <BackupSection
+                            config={store.config}
+                            days={store.days}
+                            onimported={reload}
+                        />
                     </div>
-
-                    <!-- Add Domain Form -->
-                    {#if showAddForm}
-                        <div class="mb-4">
-                            <DomainConfigEditor
-                                mode="add"
-                                {existingDomains}
-                                globalResetTime={settings.resetTime}
-                                onsave={handleAddDomain}
-                                oncancel={() => (showAddForm = false)}
-                            />
-                        </div>
-                    {/if}
-
-                    <!-- Domain List -->
-                    {#if domains.length === 0 && !showAddForm}
-                        <div
-                            class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-8 text-center"
-                        >
-                            <p class="text-gray-500 dark:text-gray-400 text-sm">
-                                No domains being tracked yet.
-                            </p>
-                            <p class="text-gray-500 text-xs mt-1">
-                                Click "Add Domain" to start tracking a website.
-                            </p>
-                        </div>
-                    {:else}
-                        <div class="space-y-2" role="list" aria-label="Configured domains">
-                            {#each domains as config (config.domain)}
-                                <div role="listitem">
-                                    <DomainCard
-                                        {config}
-                                        isSelected={selectedDomain === config.domain}
-                                        ontoggle={handleToggleDomain}
-                                        onselect={handleSelectDomain}
-                                        ondelete={handleInlineDelete}
-                                    />
-
-                                    <!-- Inline edit panel -->
-                                    {#if selectedDomain === config.domain}
-                                        <DomainConfigEditor
-                                            mode="edit"
-                                            initialConfig={config}
-                                            globalResetTime={settings.resetTime}
-                                            {lockedDay}
-                                            onsave={handleSaveEdit}
-                                            oncancel={() => {
-                                                selectedDomain = null;
-                                            }}
-                                        />
-                                    {/if}
-                                </div>
-                            {/each}
-                        </div>
-                    {/if}
-                </section>
-
-                <!-- Site Groups -->
-                <GroupsEditor
-                    {groups}
-                    domains={domains.map((d) => d.domain)}
-                    hasUsageForGroup={groupHasUsage}
-                    onsave={handleSaveGroup}
-                    onremove={handleRemoveGroup}
-                />
-            </div>
-        {/if}
+                {/if}
+            </Status>
+        </div>
     </div>
-</div>
 
-<!-- Delete Confirmation Dialog -->
-<ConfirmDialog
-    open={showDeleteConfirm}
-    title="Delete Domain"
-    message={`Are you sure you want to delete "${deletingDomain}"? This will remove all settings for this domain. Usage history will be preserved.`}
-    confirmLabel="Delete"
-    onconfirm={handleDeleteDomain}
-    oncancel={() => {
-        showDeleteConfirm = false;
-        deletingDomain = null;
-    }}
-/>
+    {#if draft}
+        <div
+            class="sticky bottom-0 z-10 border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3"
+        >
+            <div class="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0 space-y-0.5">
+                    {#if errors.length > 0}
+                        <p class="text-xs text-[var(--danger)]" role="alert">
+                            {errors.length} problem{errors.length === 1 ? '' : 's'} to fix before
+                            saving.
+                        </p>
+                    {:else if saveError}
+                        <p class="text-xs text-[var(--danger)]" role="alert">
+                            Could not save: {saveError}
+                        </p>
+                    {:else if editing !== null}
+                        <p class="text-xs text-[var(--text-muted)]">
+                            Apply or cancel the rule editor before saving.
+                        </p>
+                    {:else if dirty}
+                        <p class="text-xs text-[var(--text-muted)]">Unsaved changes.</p>
+                    {:else}
+                        <p class="text-xs text-[var(--text-muted)]">All changes saved.</p>
+                    {/if}
+                </div>
 
-<!-- Destructive Toggle Confirmation Dialog -->
-<DestructiveConfirmDialog
-    open={showDestructiveToggle}
-    title="Disable Active Domain"
-    message={`"${destructiveToggleDomain}" has active usage this period. Disabling it will stop all tracking immediately.`}
-    confirmText={destructiveToggleDomain ?? ''}
-    confirmLabel="Disable"
-    onconfirm={handleDestructiveToggleConfirm}
-    oncancel={() => {
-        showDestructiveToggle = false;
-        destructiveToggleDomain = null;
-    }}
+                <div class="flex gap-2">
+                    <Button variant="secondary" disabled={!dirty || saving} onclick={resetDraft}>
+                        Revert
+                    </Button>
+                    <Button
+                        disabled={!dirty || saving || editing !== null}
+                        onclick={() => void save()}
+                    >
+                        {saving ? 'Saving…' : 'Save changes'}
+                    </Button>
+                </div>
+            </div>
+        </div>
+    {/if}
+</main>
+
+<Dialog
+    bind:open={confirmOpen}
+    title={pending?.kind === 'delete' ? 'Delete rule' : 'Disable rule'}
+    message={confirmMessage}
+    confirmText={pendingFriction && pendingRule ? pendingRule.name : undefined}
+    confirmLabel={pending?.kind === 'delete' ? 'Delete' : 'Disable'}
+    danger
+    onconfirm={confirmPending}
+    oncancel={closeConfirm}
 />
