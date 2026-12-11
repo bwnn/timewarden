@@ -3,6 +3,7 @@ import type { Evaluation } from '$core/evaluate';
 import { formatDuration } from '$core/format';
 import type { Day } from '$core/model';
 import Card from '../../ui/components/Card.svelte';
+import Stat from '../../ui/components/Stat.svelte';
 import { buildExemption } from '../aggregate';
 
 interface Props {
@@ -16,12 +17,15 @@ let { days, evaluation, rangeDays }: Props = $props();
 const usage = $derived(buildExemption(days, evaluation, rangeDays));
 </script>
 
-<Card title="Exempt time">
-    <p class="text-xl font-semibold tabular-nums text-[var(--text)]">
-        {formatDuration(usage.rangeSeconds, 'long')}
-    </p>
-    <p class="mt-0.5 text-xs text-[var(--text-muted)]">
-        {formatDuration(usage.todaySeconds, 'long')} today · charged to the exemption allowance over
-        the last {rangeDays} days
-    </p>
+<Card title="Exempt time" icon="hourglass" class="h-full">
+    <dl>
+        <Stat
+            label="In range"
+            value={formatDuration(usage.rangeSeconds, 'long')}
+            hint="{formatDuration(
+                usage.todaySeconds,
+                'long',
+            )} today · charged to the exemption allowance"
+        />
+    </dl>
 </Card>

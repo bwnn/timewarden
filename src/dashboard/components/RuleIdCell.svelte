@@ -1,5 +1,7 @@
 <script lang="ts">
 import { onDestroy } from 'svelte';
+import Button from '../../ui/components/Button.svelte';
+import Tag from '../../ui/components/Tag.svelte';
 
 interface Props {
     id: string;
@@ -30,14 +32,14 @@ onDestroy(() => {
 });
 </script>
 
-<span class="flex items-center gap-1">
-    <code class="font-mono text-[11px] text-[var(--text-muted)]" title={id}>{id.slice(0, 8)}</code>
-    <button
-        type="button"
-        class="cursor-pointer rounded px-1 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
-        aria-label="Copy rule id {id}"
+<span class="flex items-center gap-1.5">
+    <Tag title={id}>{id.slice(0, 8)}</Tag>
+    <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon={copied ? 'check' : 'copy'}
+        label="Copy rule id {id}"
         onclick={copy}
-    >
-        {copied ? 'Copied' : 'Copy'}
-    </button>
+    />
 </span>

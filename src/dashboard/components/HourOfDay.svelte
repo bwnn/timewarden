@@ -2,6 +2,8 @@
 import type { Evaluation } from '$core/evaluate';
 import type { Day } from '$core/model';
 import Card from '../../ui/components/Card.svelte';
+import SegmentedControl from '../../ui/components/SegmentedControl.svelte';
+import Select from '../../ui/components/Select.svelte';
 import { buildHourOfDay, type HourCell, type HourMetric } from '../aggregate';
 
 interface RuleOption {
@@ -36,51 +38,33 @@ function cellStyle(cell: HourCell): string {
 }
 </script>
 
-<Card title="Time of day">
+<Card title="Time of day" class="h-full">
     {#snippet actions()}
         <div class="flex flex-wrap items-center gap-2">
-            <fieldset class="flex gap-1">
-                <legend class="sr-only">Time-of-day metric</legend>
-                {#each METRICS as option (option.value)}
-                    <label class="flex cursor-pointer items-center">
-                        <input
-                            type="radio"
-                            name="hour-metric"
-                            value={option.value}
-                            bind:group={metric}
-                            class="peer sr-only"
-                        >
-                        <span
-                            class="rounded px-2 py-1 text-xs text-[var(--text-muted)] peer-checked:bg-[var(--primary)] peer-checked:text-[var(--surface)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--primary)]"
-                        >
-                            {option.label}
-                        </span>
-                    </label>
-                {/each}
-            </fieldset>
-
-            <select
+            <SegmentedControl options={METRICS} bind:value={metric} legend="Time-of-day metric" />
+            <Select
+                size="sm"
+                class="w-40"
+                label="Filter time of day by rule"
                 bind:value={ruleFilter}
-                aria-label="Filter time of day by rule"
-                class="max-w-40 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)]"
             >
                 <option value="all">All rules</option>
                 {#each ruleOptions as option (option.id)}
                     <option value={option.id}>{option.label}</option>
                 {/each}
-            </select>
+            </Select>
         </div>
     {/snippet}
 
     <ul
         aria-label="Tracked {metric === 'time' ? 'time' : 'sessions'} by hour of day"
-        class="grid list-none grid-cols-[repeat(24,minmax(0,1fr))] gap-0.5 p-0"
+        class="grid list-none grid-cols-[repeat(24,minmax(0,1fr))] gap-1 p-0"
     >
         {#each data.cells as cell (cell.hour)}
             <li
                 aria-label={cell.ariaLabel}
                 title={cell.ariaLabel}
-                class="h-12 rounded-sm"
+                class="h-10 rounded-md"
                 style={cellStyle(cell)}
             ></li>
         {/each}
@@ -88,12 +72,10 @@ function cellStyle(cell: HourCell): string {
 
     <div
         aria-hidden="true"
-        class="mt-1 grid grid-cols-[repeat(24,minmax(0,1fr))] gap-0.5 text-[9px] text-[var(--text-muted)]"
+        class="mt-1 grid grid-cols-[repeat(24,minmax(0,1fr))] gap-1 text-xs text-[var(--text-muted)]"
     >
         {#each data.cells as cell (cell.hour)}
-            <span class="text-center"
-                >{cell.hour % 6 === 0 ? cell.label.replace(' ', '') : ''}</span
-            >
+            <span class="text-left">{cell.hour % 6 === 0 ? cell.label.replace(' ', '') : ''}</span>
         {/each}
     </div>
 </Card>
