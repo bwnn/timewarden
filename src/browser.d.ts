@@ -115,6 +115,7 @@ declare namespace browser {
         }
 
         function getAll(getInfo?: Record<string, unknown>): Promise<Window[]>;
+        function getLastFocused(): Promise<Window>;
 
         const onFocusChanged: {
             addListener(callback: (windowId: number) => void): void;
