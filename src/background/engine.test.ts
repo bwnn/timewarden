@@ -258,7 +258,8 @@ describe('budget blocks and grace', () => {
         await expectEngine().alarm('tick');
 
         expect(storedRuntime().tracking).toEqual({});
-        expect(storedRuleDay(rule.id)?.blocks).toBe(1);
+        // Schedule blocks are not counted as budget blocks.
+        expect(storedRuleDay(rule.id)?.blocks).toBe(0);
         expect(browser.tabMap.get(tab.id as number)?.url).toContain('blocked.html?rule=');
 
         clock = at(2026, 1, 5, 10, 0);
@@ -518,6 +519,67 @@ describe('day rollover', () => {
         expect(storedRuleDay(rule.id)?.seconds).toBeCloseTo(50);
         expect(storedRuleDay(rule.id)?.sessions).toBe(1);
         expect(tab.id).toBeDefined();
+    });
+
+    it('credits nothing past the last flush after a browser restart', async () => {
+        const rule = makeRule({ dailyLimitSeconds: 3_600 });
+        await boot({
+            config: makeConfig([rule]),
+            tabs: [{ url: 'https://example.com/', active: true }],
+        });
+
+        advance(30);
+        await expectEngine().flushNow();
+        expect(storedRuleDay(rule.id)?.seconds).toBeCloseTo(30);
+
+        // Browser closed for two hours, then reopened with the tab restored.
+        engine?.dispose();
+        browser.restartBrowser();
+        advance(2 * 3_600);
+        engine = createEngine({ now: () => clock });
+        await engine.startup();
+
+        const tracking = storedRuntime().tracking[rule.id];
+        expect(tracking?.startedAt).toBe(clock);
+        expect(storedRuleDay(rule.id)?.seconds).toBeCloseTo(30);
+        expect(storedRuleDay(rule.id)?.sessions).toBe(2);
+        expect(storedRuleDay(rule.id)?.longestSessionSeconds).toBeCloseTo(30);
+    });
+
+    it('credits nothing past the last flush after the machine slept', async () => {
+        const rule = makeRule({ dailyLimitSeconds: 3_600 });
+        await boot({
+            config: makeConfig([rule]),
+            tabs: [{ url: 'https://example.com/', active: true }],
+        });
+
+        advance(30);
+        await expectEngine().flushNow();
+
+        engine?.dispose();
+        advance(20 * 60);
+        engine = createEngine({ now: () => clock });
+        await engine.startup();
+
+        expect(storedRuleDay(rule.id)?.seconds).toBeCloseTo(30);
+        expect(storedRuntime().tracking[rule.id]?.startedAt).toBe(clock);
+    });
+});
+
+describe('block counting', () => {
+    it('does not count focus blocks or create day entries for them', async () => {
+        const used = makeRule({ id: 'used', patterns: ['example.com'] });
+        const untouched = makeRule({ id: 'untouched', patterns: ['other.test'] });
+        await boot({
+            config: makeConfig([used, untouched]),
+            tabs: [{ url: 'https://example.com/', active: true }],
+        });
+
+        advance(10);
+        await expectEngine().message({ type: 'focus.start', minutes: 30 });
+
+        expect(storedRuleDay('used')?.blocks).toBe(0);
+        expect(storedRuleDay('untouched')).toBeUndefined();
     });
 });
 

@@ -91,6 +91,13 @@ export interface FakeBrowser {
             remove(keys: string | string[]): Promise<void>;
             clear(): Promise<void>;
         };
+        /** Cleared by `restartBrowser()`, like Firefox clears it on exit. No change events. */
+        session: {
+            get(keys?: StorageGetKeys): Promise<Record<string, unknown>>;
+            set(items: Record<string, unknown>): Promise<void>;
+            remove(keys: string | string[]): Promise<void>;
+            clear(): Promise<void>;
+        };
         onChanged: FakeEvent<[Record<string, FakeStorageChange>, string]>;
     };
     alarms: {
@@ -145,6 +152,7 @@ export interface FakeBrowser {
 
     // Recorded state and test helpers.
     readonly storageData: Map<string, unknown>;
+    readonly sessionData: Map<string, unknown>;
     readonly alarmMap: Map<string, FakeAlarm>;
     readonly tabMap: Map<number, FakeTab>;
     readonly notificationList: FakeNotification[];
@@ -156,6 +164,8 @@ export interface FakeBrowser {
     focusedWindowId: number;
     setMessageHandler(handler: ((message: unknown) => unknown | Promise<unknown>) | null): void;
     reset(): void;
+    /** Simulate a browser exit: `storage.session` is cleared, `storage.local` kept. */
+    restartBrowser(): void;
     fireAlarm(name: string): void;
     emitActivated(activeInfo: { tabId: number; windowId: number }): void;
     emitUpdated(tabId: number, changeInfo: Record<string, unknown>, tab?: FakeTab): void;
@@ -174,6 +184,7 @@ function cloneTab(tab: FakeTab): FakeTab {
 
 export function installFakeBrowser(): FakeBrowser {
     const storageData = new Map<string, unknown>();
+    const sessionData = new Map<string, unknown>();
     const alarmMap = new Map<string, FakeAlarm>();
     const tabMap = new Map<number, FakeTab>();
     const notificationList: FakeNotification[] = [];
@@ -243,6 +254,42 @@ export function installFakeBrowser(): FakeBrowser {
                     }
                     storageData.clear();
                     storageChanged.emit(changes, 'local');
+                },
+            },
+            session: {
+                async get(keys?: StorageGetKeys) {
+                    const result: Record<string, unknown> = {};
+                    const list =
+                        keys == null
+                            ? [...sessionData.keys()]
+                            : typeof keys === 'string'
+                              ? [keys]
+                              : Array.isArray(keys)
+                                ? keys
+                                : Object.keys(keys);
+                    for (const key of list) {
+                        if (sessionData.has(key)) {
+                            result[key] = structuredClone(sessionData.get(key));
+                        } else if (
+                            keys !== null &&
+                            typeof keys === 'object' &&
+                            !Array.isArray(keys)
+                        ) {
+                            result[key] = structuredClone(keys[key]);
+                        }
+                    }
+                    return result;
+                },
+                async set(items) {
+                    for (const [key, value] of Object.entries(items)) {
+                        sessionData.set(key, structuredClone(value));
+                    }
+                },
+                async remove(keys) {
+                    for (const key of Array.isArray(keys) ? keys : [keys]) sessionData.delete(key);
+                },
+                async clear() {
+                    sessionData.clear();
                 },
             },
             onChanged: storageChanged,
@@ -373,6 +420,7 @@ export function installFakeBrowser(): FakeBrowser {
         },
 
         storageData,
+        sessionData,
         alarmMap,
         tabMap,
         notificationList,
@@ -387,8 +435,13 @@ export function installFakeBrowser(): FakeBrowser {
             messageHandler = handler;
         },
 
+        restartBrowser() {
+            sessionData.clear();
+        },
+
         reset() {
             storageData.clear();
+            sessionData.clear();
             alarmMap.clear();
             tabMap.clear();
             notificationList.length = 0;

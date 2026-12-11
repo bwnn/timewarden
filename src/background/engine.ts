@@ -24,7 +24,7 @@ import {
     type CommandResult,
     parseCommand,
 } from '../core/messages';
-import type { Config, Rule, Runtime, TrackReason } from '../core/model';
+import type { BlockReason, Config, Rule, Runtime, TrackReason } from '../core/model';
 import { dueNotifications, graceMessage } from '../core/notify';
 import { addDays, dayFor, dayStartMs } from '../core/periods';
 import { matchingRules, ruleForUrl } from '../core/rules';
@@ -65,6 +65,24 @@ interface DesiredTracking {
     reason: TrackReason;
 }
 
+/**
+ * `storage.session` key marking that this browser session already ran the
+ * engine. `storage.session` is cleared when the browser exits, so a missing
+ * marker means persisted tracking predates a browser restart.
+ */
+const SESSION_MARKER_KEY = 'engineSession';
+
+/**
+ * Longest gap credited to a session that survived an event-page unload. The
+ * 30 s flush alarm wakes the page well within this; a longer gap means the
+ * machine slept, and that time was not spent on the site.
+ */
+const MAX_RESUME_GAP_MS = 5 * 60_000;
+
+function isBudgetBlock(reason: BlockReason | undefined): boolean {
+    return reason === 'limit' || reason === 'weekly';
+}
+
 function hourOf(ms: number): number {
     return new Date(ms).getHours();
 }
@@ -84,7 +102,12 @@ export class Engine {
     private today = '';
     private runtimeDirty = false;
 
-    /** Rule ids blocked as of the last reconcile; counts each block start once. */
+    /**
+     * Rule ids blocked by their budget (limit or weekly) as of the last
+     * reconcile; counts each budget block start once. Schedule and focus
+     * blocks are not counted: they say nothing about usage, and recording
+     * them would create day entries that snapshot limits early.
+     */
     private blockedRules = new Set<string>();
     private tickAt: number | null = null;
     private lastBadge: BadgeState | null = null;
@@ -270,6 +293,7 @@ export class Engine {
         const now = this.now();
         this.today = dayFor(now, this.config.settings.resetTime);
         await this.store.loadWeek(this.today, this.config.settings.weekStartDay);
+        await this.dropStaleSessions(now);
 
         const idle = await browser.idle
             .queryState(IDLE_DETECTION_SECONDS)
@@ -285,6 +309,56 @@ export class Engine {
         await this.effects.clearAlarm(TICK_ALARM);
         this.tickAt = null;
         await this.reconcile(now, true);
+    }
+
+    /**
+     * Persisted tracking resumes after an event-page unload, but must not
+     * credit time from before a browser restart or across a machine sleep.
+     * Such sessions end at their last flush; nothing past it is counted.
+     */
+    private async dropStaleSessions(now: number): Promise<void> {
+        const marker = await browser.storage.session
+            .get(SESSION_MARKER_KEY)
+            .catch((): Record<string, unknown> => ({}));
+        const sameBrowserSession = SESSION_MARKER_KEY in marker;
+        if (!sameBrowserSession) {
+            await browser.storage.session.set({ [SESSION_MARKER_KEY]: true }).catch(() => {});
+        }
+
+        for (const [ruleId, tracking] of Object.entries(this.runtime.tracking)) {
+            if (sameBrowserSession && now - tracking.startedAt <= MAX_RESUME_GAP_MS) continue;
+
+            // The session's length up to its last flush still counts toward
+            // the longest session of the day it ran on, if that is today.
+            const ruleDay =
+                dayFor(tracking.startedAt, this.config.settings.resetTime) === this.today
+                    ? this.store.existingRuleDay(this.today, ruleId)
+                    : null;
+            if (ruleDay) {
+                const seconds = Math.max(
+                    0,
+                    (tracking.startedAt - tracking.sessionStartedAt) / 1_000,
+                );
+                ruleDay.longestSessionSeconds = Math.max(ruleDay.longestSessionSeconds, seconds);
+                this.store.mark(this.today);
+            }
+            delete this.runtime.tracking[ruleId];
+            this.runtimeDirty = true;
+        }
+
+        const exemption = this.runtime.exemption;
+        if (!exemption) return;
+        if (!sameBrowserSession) {
+            // Tab ids do not survive a browser restart.
+            this.runtime.exemption = null;
+            this.runtimeDirty = true;
+        } else if (
+            exemption.countingSince !== null &&
+            now - exemption.countingSince > MAX_RESUME_GAP_MS
+        ) {
+            exemption.countingSince = null;
+            this.runtimeDirty = true;
+        }
     }
 
     /** Load week days that a settings change (e.g. another week start) added. */
@@ -332,7 +406,7 @@ export class Engine {
         const ev = this.evaluate(now);
         const ids = new Set<string>();
         for (const status of Object.values(ev.rules)) {
-            if (status.block) ids.add(status.ruleId);
+            if (isBudgetBlock(status.block?.reason)) ids.add(status.ruleId);
         }
         return ids;
     }
@@ -507,7 +581,7 @@ export class Engine {
         let changed = false;
 
         for (const status of Object.values(ev.rules)) {
-            if (!status.block) continue;
+            if (!isBudgetBlock(status.block?.reason)) continue;
             blockedNow.add(status.ruleId);
             if (this.blockedRules.has(status.ruleId)) continue;
 
