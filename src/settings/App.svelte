@@ -17,6 +17,7 @@ import GeneralSection from './components/GeneralSection.svelte';
 import NotificationsSection from './components/NotificationsSection.svelte';
 import RuleCard from './components/RuleCard.svelte';
 import RuleEditor from './components/RuleEditor.svelte';
+import UrlTester from './components/UrlTester.svelte';
 import { firstErrorUnder, usedTodaySeconds } from './draft';
 
 const store = new AppStore();
@@ -282,6 +283,13 @@ function closeConfirm(): void {
                                             </li>
                                         {/each}
                                     </ul>
+
+                                    <div class="mt-6 border-t border-[var(--border)] pt-5">
+                                        <UrlTester
+                                            rules={draft.rules}
+                                            hint="See which rules a page matches, including disabled ones."
+                                        />
+                                    </div>
                                 {/if}
                             </Card>
 

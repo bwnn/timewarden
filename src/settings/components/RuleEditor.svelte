@@ -20,6 +20,7 @@ import SettingRow from '../../ui/components/SettingRow.svelte';
 import ThresholdListEditor from '../../ui/components/ThresholdListEditor.svelte';
 import Toggle from '../../ui/components/Toggle.svelte';
 import { draftFromRule, errorAt, errorsByRow, type RuleDraft, ruleFromDraft } from '../draft';
+import UrlTester from './UrlTester.svelte';
 
 interface Props {
     rule: Rule;
@@ -99,6 +100,14 @@ function save(): void {
                     bind:patterns={draft.rule.patterns}
                     rowErrors={errorsByRow(errors, 'patterns', draft.rule.patterns.length)}
                     listError={errorAt(errors, 'patterns')}
+                />
+            </div>
+            <div class="mt-5 border-t border-dashed border-[var(--border)] pt-4">
+                <UrlTester
+                    rules={[draft.rule, ...otherRules]}
+                    currentRuleId={draft.rule.id}
+                    label="Test a URL"
+                    hint="Checks the patterns above, before you apply them, and every other rule."
                 />
             </div>
         </section>
