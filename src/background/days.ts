@@ -12,8 +12,27 @@ import type { Day, Rule, RuleDay, Weekday } from '../core/model';
 import { weekDates } from '../core/periods';
 import { emptyDay, emptyRuleDay, loadDays, removeDays, saveDays } from '../core/storage';
 
-function hourOf(ms: number): number {
-    return new Date(ms).getHours();
+/**
+ * Seconds of the interval [startMs, endMs) per local hour of day. A flush can
+ * span an hour boundary, and the whole interval must not land in the hour the
+ * flush happened in.
+ */
+export function splitByHour(startMs: number, endMs: number): Array<[number, number]> {
+    const parts: Array<[number, number]> = [];
+    let cursor = startMs;
+    while (cursor < endMs) {
+        const date = new Date(cursor);
+        const nextHour = new Date(
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate(),
+            date.getHours() + 1,
+        ).getTime();
+        const end = Math.min(endMs, nextHour);
+        parts.push([date.getHours(), (end - cursor) / 1_000]);
+        cursor = end;
+    }
+    return parts;
 }
 
 export class DayStore {
@@ -83,7 +102,9 @@ export class DayStore {
         if (!ruleDay) return;
         ruleDay.seconds += seconds;
         ruleDay.bySite[site] = (ruleDay.bySite[site] ?? 0) + seconds;
-        ruleDay.secondsByHour[hourOf(at)] += seconds;
+        for (const [hour, part] of splitByHour(at - seconds * 1_000, at)) {
+            ruleDay.secondsByHour[hour] += part;
+        }
         this.mark(date);
     }
 

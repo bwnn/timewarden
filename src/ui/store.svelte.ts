@@ -43,6 +43,8 @@ export class AppStore {
     /** Recomputed on every config/runtime/days/now change. */
     evaluation: Evaluation = $derived(evaluateData(this.data, this.now));
 
+    /** Bumped per storage event, so a load can tell it raced a newer write. */
+    private changeCount = 0;
     private readonly unsubscribe: () => void;
     private tickTimer: ReturnType<typeof setInterval> | null = null;
     private visibilityListener: (() => void) | null = null;
@@ -60,11 +62,15 @@ export class AppStore {
     async load(): Promise<void> {
         this.loading = true;
         try {
+            const seen = this.changeCount;
             const [config, runtime, days] = await Promise.all([
                 loadConfig(),
                 loadRuntime(),
                 loadDays(),
             ]);
+            // A write landed while reading: the snapshot may predate it, and
+            // the event was applied to state this assignment would overwrite.
+            if (this.changeCount !== seen) return this.load();
             this.config = config;
             this.runtime = runtime;
             this.days = days;
@@ -78,6 +84,7 @@ export class AppStore {
     }
 
     private apply(change: StorageChangeSet): void {
+        this.changeCount += 1;
         const next = applyChanges(this.data, change);
         this.config = next.config;
         this.runtime = next.runtime;

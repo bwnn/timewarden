@@ -42,8 +42,17 @@ export function applyChanges(data: StoreData, change: StorageChangeSet): StoreDa
     return {
         config: change.config ?? data.config,
         runtime: change.runtime ?? data.runtime,
-        days: change.days ? mergeDays(data.days, change.days) : data.days,
+        days: removeDays(
+            change.days ? mergeDays(data.days, change.days) : data.days,
+            change.removedDays,
+        ),
     };
+}
+
+function removeDays(days: Day[], removed: readonly string[] | undefined): Day[] {
+    if (!removed || removed.length === 0) return days;
+    const gone = new Set(removed);
+    return days.filter((day) => !gone.has(day.date));
 }
 
 /** The single evaluation pass every page renders. */

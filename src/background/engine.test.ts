@@ -495,6 +495,28 @@ describe('day rollover', () => {
         expect(dayKeys()).toContain(dayKey('2026-01-06'));
     });
 
+    it('splits time at the reset when the page restarts just after it', async () => {
+        const rule = makeRule({ dailyLimitSeconds: 3_600 });
+        clock = at(2026, 1, 5, 23, 59) + 40_000;
+        await boot({
+            config: makeConfig([rule], { resetTime: '00:00' }),
+            tabs: [{ url: 'https://example.com/', active: true }],
+        });
+
+        advance(10);
+        await expectEngine().flushNow();
+
+        // The event page unloads at 23:59:50 and wakes at 00:00:10.
+        engine?.dispose();
+        advance(20);
+        engine = createEngine({ now: () => clock });
+        await engine.startup();
+        await engine.flushNow();
+
+        expect(storedDay('2026-01-05')?.rules[rule.id]?.seconds).toBeCloseTo(20);
+        expect(storedDay('2026-01-06')?.rules[rule.id]?.seconds).toBeCloseTo(10);
+    });
+
     it('keeps in-flight time when the background restarts', async () => {
         const rule = makeRule({ dailyLimitSeconds: 3_600 });
         const [tab] = await boot({
@@ -631,5 +653,28 @@ describe('config changes and import', () => {
         });
         expect(kept).toEqual({ ok: true, rules: 1, days: 2 });
         expect(dayKeys()).toEqual([dayKey('2026-01-01'), dayKey('2026-01-02')]);
+    });
+
+    it('charges unflushed exempt time and prunes imported days to the cap', async () => {
+        const rule = makeRule({ patterns: ['example.com'] });
+        const config = makeConfig([rule], {
+            exemption: { allowanceSeconds: 900, delaySeconds: 0 },
+        });
+        const [tab] = await boot({
+            config,
+            tabs: [{ url: 'https://example.com/', active: true }],
+        });
+        await expectEngine().message({ type: 'exempt.start', tabId: tab?.id as number });
+        advance(20);
+
+        const days: Day[] = [];
+        for (let offset = 50; offset >= 1; offset -= 1) days.push(makeDay(addDays(TODAY, -offset)));
+        days.push(makeDay(TODAY, {}, 0));
+        const json = backupToJson(buildBackup(config, days, clock));
+        await expectEngine().message({ type: 'backup.import', json, includeDays: false });
+        expect(storedDay()?.exemptSeconds).toBeCloseTo(20);
+
+        await expectEngine().message({ type: 'backup.import', json, includeDays: true });
+        expect(dayKeys().length).toBeLessThanOrEqual(35);
     });
 });

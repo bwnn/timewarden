@@ -12,7 +12,7 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 
 **Core principles:**
 
-- **No cheating** -- limits cannot be extended or bypassed once a tracking period has started
+- **No quick way around a limit** -- limit changes take effect at the next reset, disabling or deleting a rule with activity today means typing its name, and an exemption can never reopen a blocked site. Restoring a backup *with usage history* replaces today's usage too; that is the one deliberate way to reset it.
 - **Site rules** -- exact hosts, `www` variants, wildcard subdomains and path prefixes; `youtube.com` does not match `music.youtube.com` unless a rule says so
 - **Multi-tab awareness** -- several tabs of the same rule do not drain time faster
 - **Active engagement only** -- only focused tabs (and audible background media) count toward limits

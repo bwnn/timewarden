@@ -142,7 +142,7 @@ export class Engine {
     startup(): Promise<void> {
         return this.enqueue(async () => {
             await this.init();
-            await this.reconcile(this.now(), false);
+            await this.reconcile(this.now());
         });
     }
 
@@ -154,7 +154,7 @@ export class Engine {
                 if (tab) this.tracker.setTab(info.tabId, tab);
             }
             this.tracker.activate(info.tabId, info.windowId);
-            await this.reconcile(this.now(), false);
+            await this.reconcile(this.now());
         });
     }
 
@@ -171,12 +171,12 @@ export class Engine {
             const after = this.tracker.urlOf(tabId) ?? '';
 
             if (typeof changeInfo.url === 'string' && after && after !== before) {
-                await this.rolloverIfNeeded(now, false);
+                await this.rolloverIfNeeded(now);
                 this.countVisits(before, after);
                 await this.redirectIfBlocked(tabId, now);
             }
 
-            await this.reconcile(now, false);
+            await this.reconcile(now);
         });
     }
 
@@ -184,7 +184,7 @@ export class Engine {
         return this.enqueue(async () => {
             await this.init();
             this.tracker.remove(tabId);
-            await this.reconcile(this.now(), false);
+            await this.reconcile(this.now());
         });
     }
 
@@ -192,7 +192,7 @@ export class Engine {
         return this.enqueue(async () => {
             await this.init();
             this.tracker.focusWindow(windowId);
-            await this.reconcile(this.now(), false);
+            await this.reconcile(this.now());
         });
     }
 
@@ -200,7 +200,7 @@ export class Engine {
         return this.enqueue(async () => {
             await this.init();
             this.tracker.setIdle(state !== 'active');
-            await this.reconcile(this.now(), false);
+            await this.reconcile(this.now());
         });
     }
 
@@ -209,10 +209,10 @@ export class Engine {
             await this.init();
             const now = this.now();
             if (name === FLUSH_ALARM) {
-                await this.rolloverIfNeeded(now, false);
+                await this.rolloverIfNeeded(now);
                 this.flushAll(now);
             }
-            await this.reconcile(now, false);
+            await this.reconcile(now);
         });
     }
 
@@ -231,9 +231,9 @@ export class Engine {
 
             this.config = result.value;
             const now = this.now();
-            await this.rolloverIfNeeded(now, false);
+            await this.rolloverIfNeeded(now);
             await this.ensureWeekDays();
-            await this.reconcile(now, false);
+            await this.reconcile(now);
         });
     }
 
@@ -254,7 +254,7 @@ export class Engine {
     reconcileNow(): Promise<void> {
         return this.enqueue(async () => {
             await this.init();
-            await this.reconcile(this.now(), false);
+            await this.reconcile(this.now());
         });
     }
 
@@ -294,6 +294,7 @@ export class Engine {
         this.today = dayFor(now, this.config.settings.resetTime);
         await this.store.loadWeek(this.today, this.config.settings.weekStartDay);
         await this.dropStaleSessions(now);
+        await this.anchorToTrackedDay();
 
         const idle = await browser.idle
             .queryState(IDLE_DETECTION_SECONDS)
@@ -308,7 +309,22 @@ export class Engine {
         // The tick alarm belongs to this page's evaluation; reconcile re-arms it.
         await this.effects.clearAlarm(TICK_ALARM);
         this.tickAt = null;
-        await this.reconcile(now, true);
+        await this.reconcile(now);
+    }
+
+    /**
+     * Live tracking that started before the last reset belongs to the day it
+     * started on. Start from that day so the first reconcile rolls it over and
+     * splits the time at the reset boundary instead of charging it all to the
+     * new day.
+     */
+    private async anchorToTrackedDay(): Promise<void> {
+        const starts = Object.values(this.runtime.tracking).map((tracking) => tracking.startedAt);
+        if (starts.length === 0) return;
+        const anchor = dayFor(Math.min(...starts), this.config.settings.resetTime);
+        if (anchor >= this.today) return;
+        this.today = anchor;
+        await this.store.loadWeek(anchor, this.config.settings.weekStartDay);
     }
 
     /**
@@ -370,8 +386,8 @@ export class Engine {
     // Reconcile
     // ---------------------------------------------------------------------
 
-    private async reconcile(now: number, resumed: boolean): Promise<void> {
-        await this.rolloverIfNeeded(now, resumed);
+    private async reconcile(now: number): Promise<void> {
+        await this.rolloverIfNeeded(now);
         await this.ensureWeekDays();
         this.clearExpiredFocus(now);
 
@@ -688,7 +704,7 @@ export class Engine {
     // Day rollover
     // ---------------------------------------------------------------------
 
-    private async rolloverIfNeeded(now: number, resumed: boolean): Promise<void> {
+    private async rolloverIfNeeded(now: number): Promise<void> {
         const next = dayFor(now, this.config.settings.resetTime);
         if (next === this.today) return;
 
@@ -718,9 +734,9 @@ export class Engine {
         await this.store.persist();
         await this.store.loadWeek(next, this.config.settings.weekStartDay);
 
-        // Restart the sessions on the new day. A resumed page cannot know how
-        // long the user was away, so its new session starts now instead of at
-        // the reset boundary.
+        // Restart the sessions on the new day at the reset boundary. Stale
+        // sessions (browser restart, machine sleep) were already dropped on
+        // load, so any tracking left here was live across the boundary.
         for (const ruleId of Object.keys(this.runtime.tracking)) {
             const tracking = this.runtime.tracking[ruleId];
             const rule = this.ruleById(ruleId);
@@ -729,7 +745,7 @@ export class Engine {
                 delete this.runtime.tracking[ruleId];
                 continue;
             }
-            const start = resumed ? now : Math.max(cut, tracking.startedAt);
+            const start = Math.max(cut, tracking.startedAt);
             tracking.startedAt = start;
             tracking.sessionStartedAt = start;
             const ruleDay = this.store.ruleDay(next, rule);
@@ -820,7 +836,7 @@ export class Engine {
             this.badgeTimer = null;
             this.enqueue(async () => {
                 await this.init();
-                await this.reconcile(this.now(), false);
+                await this.reconcile(this.now());
             }).catch((error) => console.error('[TimeWarden] Badge refresh failed', error));
         }, 1_000);
     }
@@ -853,17 +869,17 @@ export class Engine {
             case 'focus.start':
                 this.runtime.focus = extendFocus(this.runtime.focus, command.minutes, now);
                 this.runtimeDirty = true;
-                await this.reconcile(now, false);
+                await this.reconcile(now);
                 return { ok: true };
             case 'focus.extend':
                 this.runtime.focus = extendFocus(this.runtime.focus, FOCUS_EXTEND_MINUTES, now);
                 this.runtimeDirty = true;
-                await this.reconcile(now, false);
+                await this.reconcile(now);
                 return { ok: true };
             case 'focus.end':
                 this.runtime.focus = null;
                 this.runtimeDirty = true;
-                await this.reconcile(now, false);
+                await this.reconcile(now);
                 return { ok: true };
             case 'backup.import':
                 return this.importBackup(command.json, command.includeDays, now);
@@ -897,7 +913,7 @@ export class Engine {
             countingSince: null,
         };
         this.runtimeDirty = true;
-        await this.reconcile(now, false);
+        await this.reconcile(now);
         return { ok: true };
     }
 
@@ -906,7 +922,7 @@ export class Engine {
         this.flushExemption(now);
         this.runtime.exemption = null;
         this.runtimeDirty = true;
-        await this.reconcile(now, false);
+        await this.reconcile(now);
     }
 
     private async importBackup(
@@ -923,6 +939,9 @@ export class Engine {
         for (const ruleId of Object.keys(this.runtime.tracking)) {
             this.stopTracking(ruleId, now);
         }
+        // Exempt time counted since the last flush is charged too, or the
+        // import would hand that allowance back.
+        this.flushExemption(now);
         await this.persist();
 
         // A focus session survives an import: a backup must not be a way out.
@@ -942,7 +961,9 @@ export class Engine {
         await this.store.loadWeek(this.today, this.config.settings.weekStartDay);
         this.blockedRules = this.blockedRuleIds(now);
 
-        await this.reconcile(now, false);
+        await this.reconcile(now);
+        // A backup may hold more days than are kept.
+        if (includeDays) await this.store.prune();
         const days = includeDays ? (backup.days?.length ?? 0) : (await loadDays()).length;
         return { ok: true, rules: this.config.rules.length, days };
     }

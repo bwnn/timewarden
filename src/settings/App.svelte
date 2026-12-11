@@ -23,6 +23,8 @@ let draft = $state<Config | null>(null);
 let attempted = $state(false);
 let saving = $state(false);
 let saveError = $state<string | null>(null);
+/** The stored config the draft was based on, to refuse saving over newer changes. */
+let base = '';
 let editing = $state<{ index: number; isNew: boolean; token: number } | null>(null);
 let nextToken = 0;
 
@@ -37,12 +39,12 @@ const dirty = $derived(draft !== null && JSON.stringify(draft) !== JSON.stringif
 const pendingRule = $derived(pending && draft ? (draft.rules[pending.index] ?? null) : null);
 const pendingFriction = $derived.by(() => {
     if (pendingRule === null) return false;
-    return storedTodaySeconds(pendingRule.id) > 0;
+    return usedToday(pendingRule.id) > 0;
 });
 
 const confirmMessage = $derived.by(() => {
     if (pending === null || pendingRule === null) return '';
-    const used = storedTodaySeconds(pendingRule.id);
+    const used = usedToday(pendingRule.id);
     const activity = used > 0 ? ` It has ${formatDuration(used, 'short')} of activity today.` : '';
     if (pending.kind === 'delete') {
         return `Delete “${pendingRule.name}”? Its usage history stays, but the rule and its patterns are removed.${activity}`;
@@ -54,10 +56,18 @@ onMount(() => {
     void store.load().then(() => resetDraft());
 });
 
+// Follow changes made elsewhere while this page has no unsaved edits of its own.
+$effect(() => {
+    const stored = JSON.stringify($state.snapshot(store.config));
+    if (draft === null || editing !== null || stored === base) return;
+    if (JSON.stringify($state.snapshot(draft)) === base) resetDraft();
+});
+
 onDestroy(() => store.destroy());
 
 function resetDraft(): void {
     draft = structuredClone($state.snapshot(store.config));
+    base = JSON.stringify(draft);
     attempted = false;
     saveError = null;
     editing = null;
@@ -71,23 +81,26 @@ function usedToday(ruleId: string): number {
     return usedTodaySeconds(store.days, store.evaluation, ruleId);
 }
 
-/** Persisted counting only: the friction rule is about recorded activity. */
-function storedTodaySeconds(ruleId: string): number {
-    const today = store.evaluation.today;
-    return store.days.find((day) => day.date === today)?.rules[ruleId]?.seconds ?? 0;
-}
-
 async function save(): Promise<void> {
     if (!draft) return;
     attempted = true;
     const result = validateConfig(draft);
     if (!result.ok) return;
 
+    // Saving writes the whole config, so a draft made before another tab
+    // saved would silently undo that tab's changes.
+    if (JSON.stringify($state.snapshot(store.config)) !== base) {
+        saveError =
+            'Settings were changed in another tab or window. Use Revert to load them; your unsaved changes here will be lost.';
+        return;
+    }
+
     saving = true;
     saveError = null;
     try {
         await saveConfig(result.value);
         draft = structuredClone(result.value);
+        base = JSON.stringify(result.value);
         attempted = false;
     } catch (value) {
         saveError = value instanceof Error ? value.message : 'Could not save your changes.';
@@ -137,7 +150,7 @@ function requestToggle(index: number): void {
     if (!draft) return;
     const rule = draft.rules[index];
     if (!rule) return;
-    if (rule.enabled && storedTodaySeconds(rule.id) > 0) {
+    if (rule.enabled && usedToday(rule.id) > 0) {
         pending = { kind: 'disable', index };
         confirmOpen = true;
         return;

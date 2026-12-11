@@ -62,6 +62,27 @@ describe('applyChanges', () => {
         expect(next.days).toHaveLength(2);
         expect(next.days[1].rules['rule-1'].seconds).toBe(90);
     });
+
+    it('drops days whose keys were removed', async () => {
+        const days = [makeDay('2026-01-14'), makeDay('2026-01-15'), makeDay(TODAY)];
+        const next = applyChanges(
+            { config: makeConfig([]), runtime: makeRuntime(), days },
+            { removedDays: ['2026-01-14', '2026-01-15'] },
+        );
+        expect(next.days.map((day) => day.date)).toEqual([TODAY]);
+    });
+
+    it('reports removed day keys from storage events', async () => {
+        await saveDays([makeDay('2026-01-14')]);
+        const { onStorageChange } = await import('$core/storage');
+        const seen: string[][] = [];
+        const stop = onStorageChange((change) => {
+            if (change.removedDays) seen.push(change.removedDays);
+        });
+        await browser.storage.local.remove('day:2026-01-14');
+        stop();
+        expect(seen).toEqual([['2026-01-14']]);
+    });
 });
 
 describe('evaluateData', () => {
