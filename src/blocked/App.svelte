@@ -14,10 +14,7 @@ const store = new AppStore({ tick: true });
 const query = parseBlockedQuery(window.location.search);
 
 const view = $derived(blockedView(store.config, store.evaluation, query.ruleId));
-const status = $derived(view.ruleId ? (store.evaluation.rules[view.ruleId] ?? null) : null);
-const stats = $derived(
-    ruleDayStats(store.days, store.evaluation.today, status?.usedTodaySeconds ?? null, view.ruleId),
-);
+const stats = $derived(ruleDayStats(store.days, store.evaluation, store.runtime, view.ruleId));
 
 const until = $derived(view.until === null ? null : untilLabel(view.until, store.now));
 const countdown = $derived.by(() => {

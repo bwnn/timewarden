@@ -1,13 +1,12 @@
 <script lang="ts">
 import {
-    type BackupFile,
     type BackupSummary,
     backupToJson,
     buildBackup,
     parseBackup,
     summarizeBackup,
 } from '$core/backup';
-import type { Config, Day } from '$core/model';
+import type { Backup, Config, Day } from '$core/model';
 import Alert from '../../ui/components/Alert.svelte';
 import Button from '../../ui/components/Button.svelte';
 import Card from '../../ui/components/Card.svelte';
@@ -32,7 +31,7 @@ let { config, days, onimported }: Props = $props();
 
 let includeHistory = $state(false);
 let fileName = $state('');
-let backup = $state<BackupFile | null>(null);
+let backup = $state<Backup | null>(null);
 let summary = $state<BackupSummary | null>(null);
 let replaceHistory = $state(false);
 let error = $state<string | null>(null);
@@ -98,7 +97,7 @@ async function chooseFile(event: Event & { currentTarget: HTMLInputElement }): P
         }
         backup = result.backup;
         summary = summarizeBackup(result.backup);
-        replaceHistory = (result.backup.days?.length ?? 0) > 0;
+        replaceHistory = (result.backup.history?.length ?? 0) > 0;
     } catch {
         error = 'Could not read the selected file.';
     }

@@ -1,11 +1,11 @@
 <script lang="ts">
-import { MAX_SCHEDULES } from '$core/defaults';
-import type { BlockSchedule, Weekday } from '$core/model';
+import { MAX_BLOCKED_HOURS } from '$core/defaults';
+import type { BlockedHours, Weekday } from '$core/model';
 import Button from './Button.svelte';
 import TimeInput from './TimeInput.svelte';
 
 interface Props {
-    schedules?: BlockSchedule[];
+    blockedHours?: BlockedHours[];
     /** One message per row, from config validation. */
     rowErrors?: readonly (string | undefined)[];
     /** Error for the list as a whole (for example too many rows). */
@@ -14,10 +14,10 @@ interface Props {
 }
 
 let {
-    schedules = $bindable<BlockSchedule[]>([]),
+    blockedHours = $bindable<BlockedHours[]>([]),
     rowErrors = [],
     listError,
-    max = MAX_SCHEDULES,
+    max = MAX_BLOCKED_HOURS,
 }: Props = $props();
 
 const WEEKDAYS: readonly { value: Weekday; label: string; name: string }[] = [
@@ -34,9 +34,8 @@ const DAY_PILL_CLASSES =
     'flex h-8 w-10 cursor-pointer items-center justify-center rounded-md border border-[var(--border)] text-xs font-medium text-[var(--text-muted)] peer-checked:border-[var(--primary)] peer-checked:bg-[var(--primary-soft)] peer-checked:text-[var(--primary)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--primary)]';
 
 function add(): void {
-    if (schedules.length >= max) return;
-    schedules.push({
-        id: crypto.randomUUID(),
+    if (blockedHours.length >= max) return;
+    blockedHours.push({
         days: [1, 2, 3, 4, 5],
         start: '09:00',
         end: '17:00',
@@ -44,21 +43,21 @@ function add(): void {
 }
 
 function remove(index: number): void {
-    schedules.splice(index, 1);
+    blockedHours.splice(index, 1);
 }
 
 function toggleDay(index: number, day: Weekday, checked: boolean): void {
-    const schedule = schedules[index];
-    if (!schedule) return;
+    const window = blockedHours[index];
+    if (!window) return;
     const days = checked
-        ? [...schedule.days, day].sort((a, b) => a - b)
-        : schedule.days.filter((existing) => existing !== day);
-    schedules[index] = { ...schedule, days };
+        ? [...window.days, day].sort((a, b) => a - b)
+        : window.days.filter((existing) => existing !== day);
+    blockedHours[index] = { ...window, days };
 }
 </script>
 
 <div class="space-y-2">
-    {#each schedules as schedule, index (schedule.id)}
+    {#each blockedHours as window, index (index)}
         <fieldset
             class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 pt-2 pb-4"
         >
@@ -87,7 +86,7 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
                                 type="checkbox"
                                 class="peer sr-only"
                                 aria-label={weekday.name}
-                                checked={schedule.days.includes(weekday.value)}
+                                checked={window.days.includes(weekday.value)}
                                 onchange={(event) =>
                                     toggleDay(index, weekday.value, event.currentTarget.checked)}
                             >
@@ -102,7 +101,7 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
                         <TimeInput
                             size="sm"
                             label="Window {index + 1} start"
-                            bind:value={schedules[index].start}
+                            bind:value={blockedHours[index].start}
                         />
                     </div>
                     <span class="text-xs text-[var(--text-muted)]">to</span>
@@ -110,7 +109,7 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
                         <TimeInput
                             size="sm"
                             label="Window {index + 1} end"
-                            bind:value={schedules[index].end}
+                            bind:value={blockedHours[index].end}
                         />
                     </div>
                 </div>
@@ -132,7 +131,7 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
         <p class="text-xs text-[var(--danger)]" role="alert">{listError}</p>
     {/if}
 
-    {#if schedules.length > 0}
+    {#if blockedHours.length > 0}
         <p class="text-xs text-[var(--text-muted)]">
             If the end is at or before the start, the window runs past midnight.
         </p>
@@ -143,7 +142,7 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
             variant="secondary"
             size="sm"
             icon="plus"
-            disabled={schedules.length >= max}
+            disabled={blockedHours.length >= max}
             onclick={add}
         >
             Add blocked hours

@@ -259,18 +259,6 @@ export function matchingPatterns(url: string, patterns: readonly string[]): stri
 }
 
 /**
- * The enabled rule owning the most specific matching pattern, with the
- * pattern that matched.
- */
-export function ruleForUrl(
-    url: string,
-    rules: readonly Rule[],
-): { rule: Rule; pattern: string } | null {
-    const match = collectMatches(url, rules)[0];
-    return match ? { rule: match.rule, pattern: match.pattern } : null;
-}
-
-/**
  * Every enabled rule matching the URL once, with its most specific matching
  * pattern, ordered most specific first.
  */

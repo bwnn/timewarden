@@ -7,7 +7,7 @@
 import type { Evaluation } from '$core/evaluate';
 import type { ExemptionRefusal } from '$core/messages';
 import type { Config, Focus, Runtime } from '$core/model';
-import { ruleForUrl } from '$core/rules';
+import { rulesForUrl } from '$core/rules';
 
 export const EXEMPT_REFUSAL_TEXT: Record<ExemptionRefusal, string> = {
     'not-tracked-site': 'This tab is not on a tracked site.',
@@ -17,12 +17,17 @@ export const EXEMPT_REFUSAL_TEXT: Record<ExemptionRefusal, string> = {
     'already-exempt': 'Another page is already exempt.',
 };
 
+export interface CurrentSiteRule {
+    ruleId: string;
+    ruleName: string;
+    pattern: string;
+}
+
 export interface CurrentSite {
     tabId: number | null;
     url: string | null;
-    ruleId: string | null;
-    ruleName: string | null;
-    pattern: string | null;
+    /** Every enabled rule matching the tab, most specific first. */
+    rules: CurrentSiteRule[];
 }
 
 export function currentSite(
@@ -31,27 +36,19 @@ export function currentSite(
 ): CurrentSite {
     const tabId = tab?.id ?? null;
     const url = tab?.url ?? null;
-    if (url === null) {
-        return { tabId, url: null, ruleId: null, ruleName: null, pattern: null };
-    }
+    if (url === null) return { tabId, url: null, rules: [] };
 
-    const match = ruleForUrl(url, config.rules);
-    if (!match) {
-        return { tabId, url, ruleId: null, ruleName: null, pattern: null };
-    }
-
-    return {
-        tabId,
-        url,
+    const rules = rulesForUrl(url, config.rules).map((match) => ({
         ruleId: match.rule.id,
         ruleName: match.rule.name,
         pattern: match.pattern,
-    };
+    }));
+    return { tabId, url, rules };
 }
 
 export type ExemptionView =
     | { kind: 'none' }
-    | { kind: 'other'; ruleId: string }
+    | { kind: 'other'; tabId: number; url: string }
     | { kind: 'pending'; startsInSeconds: number }
     | { kind: 'active'; allowanceLeftSeconds: number };
 
@@ -64,7 +61,7 @@ export function exemptionView(
     const exemption = runtime.exemption;
     if (!exemption) return { kind: 'none' };
     if (tabId === null || exemption.tabId !== tabId) {
-        return { kind: 'other', ruleId: exemption.ruleId };
+        return { kind: 'other', tabId: exemption.tabId, url: exemption.url };
     }
     if (exemption.startsAt <= now) {
         return { kind: 'active', allowanceLeftSeconds: evaluation.exemptLeftSeconds };

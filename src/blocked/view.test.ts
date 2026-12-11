@@ -1,16 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate } from '$core/evaluate';
-import { at, makeConfig, makeDay, makeRule, makeRuleDay, makeRuntime } from '../test/factories';
+import {
+    at,
+    makeConfig,
+    makeDay,
+    makeRule,
+    makeRuleDay,
+    makeRuntime,
+    makeSession,
+} from '../test/factories';
 import { AVAILABLE_COPY, BLOCK_COPY } from '../ui/block';
 import { blockedView, parseBlockedQuery, ruleDayStats, safeHttpUrl } from './view';
 
 const NOW = at(2026, 1, 16, 10, 0);
 const TODAY = '2026-01-16';
+const START = at(2026, 1, 16, 9, 0);
 
 function evaluationFor(config = makeConfig([makeRule()]), seconds = 600) {
     return evaluate({
         config,
-        days: [makeDay(TODAY, { 'rule-1': makeRuleDay(seconds) })],
+        days: [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions:
+                    seconds > 0 ? [makeSession('rule-1', START, START + seconds * 1_000)] : [],
+            }),
+        ],
         runtime: makeRuntime(),
         now: NOW,
     });
@@ -64,19 +79,84 @@ describe('blockedView', () => {
 });
 
 describe('ruleDayStats', () => {
-    it('uses the evaluated today total for a known rule', () => {
-        const stats = ruleDayStats(
-            [makeDay(TODAY, { 'rule-1': makeRuleDay(590, { visits: 3, sessions: 2 }) })],
-            TODAY,
-            600,
-            'rule-1',
-        );
+    it('uses the evaluated today total and counts session runs', () => {
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1', { visits: 3 })],
+                sessions: [
+                    makeSession('rule-1', START, START + 300_000),
+                    makeSession('rule-1', START + 300_000, START + 590_000),
+                ],
+            }),
+        ];
+        const evaluation = evaluate({
+            config: makeConfig([makeRule()]),
+            days,
+            runtime: makeRuntime(),
+            now: NOW,
+        });
 
-        expect(stats).toEqual({ usedSeconds: 600, visits: 3, sessions: 2 });
+        const stats = ruleDayStats(days, evaluation, makeRuntime(), 'rule-1');
+
+        expect(stats).toEqual({ usedSeconds: 590, visits: 3, sessions: 1 });
     });
 
-    it('falls back to stored seconds and zero counters without an entry', () => {
-        expect(ruleDayStats([], TODAY, null, 'rule-1')).toEqual({
+    it('counts an open stretch as one more run unless it is contiguous', () => {
+        const config = makeConfig([makeRule()]);
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [makeSession('rule-1', START, START + 100_000)],
+            }),
+        ];
+        const gap = makeRuntime({
+            open: [
+                {
+                    ruleId: 'rule-1',
+                    site: 'example.com',
+                    reason: 'audible',
+                    start: START + 300_000,
+                    lastSeen: NOW,
+                },
+            ],
+        });
+        const gapEvaluation = evaluate({ config, days, runtime: gap, now: NOW });
+        expect(ruleDayStats(days, gapEvaluation, gap, 'rule-1').sessions).toBe(2);
+
+        const contiguous = makeRuntime({
+            open: [
+                {
+                    ruleId: 'rule-1',
+                    site: 'example.com',
+                    reason: 'audible',
+                    start: START + 100_000,
+                    lastSeen: NOW,
+                },
+            ],
+        });
+        const contiguousEvaluation = evaluate({ config, days, runtime: contiguous, now: NOW });
+        expect(ruleDayStats(days, contiguousEvaluation, contiguous, 'rule-1').sessions).toBe(1);
+    });
+
+    it('falls back to stored sessions when the rule has no evaluation', () => {
+        const days = [
+            makeDay(TODAY, {
+                sessions: [makeSession('gone', START, START + 60_000)],
+            }),
+        ];
+        const evaluation = evaluate({
+            config: makeConfig([]),
+            days,
+            runtime: makeRuntime(),
+            now: NOW,
+        });
+
+        expect(ruleDayStats(days, evaluation, makeRuntime(), 'gone')).toEqual({
+            usedSeconds: 60,
+            visits: 0,
+            sessions: 1,
+        });
+        expect(ruleDayStats([], evaluation, makeRuntime(), 'rule-1')).toEqual({
             usedSeconds: 0,
             visits: 0,
             sessions: 0,

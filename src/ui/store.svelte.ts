@@ -1,9 +1,10 @@
 /**
  * The shared read-only UI store.
  *
- * Pages never ask the background for data: they read `config`, `runtime` and
- * `day:*` straight from `browser.storage.local` through `$core/storage` and
- * run `evaluate()` themselves. The background only receives commands.
+ * Pages never ask the background for data: they read `config`, `runtime`,
+ * `today` and `history` straight from `browser.storage.local` through
+ * `$core/storage` and run `evaluate()` themselves. The background only
+ * receives commands.
  *
  * Construct one instance per page, `await load()` on mount, call `destroy()`
  * on teardown. `{ tick: true }` refreshes `now` once a second while the page
@@ -14,13 +15,15 @@ import type { Evaluation } from '$core/evaluate';
 import type { Config, Day, Runtime } from '$core/model';
 import {
     loadConfig,
-    loadDays,
+    loadHistory,
     loadRuntime,
+    loadToday,
     onStorageChange,
     type StorageChangeSet,
 } from '$core/storage';
 import {
     applyChanges,
+    dayList,
     emptyRuntime,
     evaluateData,
     initialData,
@@ -35,12 +38,17 @@ export interface StoreOptions {
 export class AppStore {
     config = $state<Config>(initialData().config);
     runtime = $state<Runtime>(emptyRuntime());
-    days = $state<Day[]>([]);
+    today = $state<Day | null>(null);
+    history = $state<Day[]>([]);
+
+    /** History plus today, oldest first: every page's day list. */
+    days = $derived(dayList(this.today, this.history));
+
     now = $state(Date.now());
     loading = $state(true);
     error = $state<string | null>(null);
 
-    /** Recomputed on every config/runtime/days/now change. */
+    /** Recomputed on every config/runtime/today/history/now change. */
     evaluation: Evaluation = $derived(evaluateData(this.data, this.now));
 
     /** Bumped per storage event, so a load can tell it raced a newer write. */
@@ -55,10 +63,14 @@ export class AppStore {
     }
 
     private get data(): StoreData {
-        return { config: this.config, runtime: this.runtime, days: this.days };
+        return {
+            config: this.config,
+            runtime: this.runtime,
+            today: this.today,
+            history: this.history,
+        };
     }
 
-    /** Load every day key: pages need up to 30 days and the store is shared. */
     async load(): Promise<void> {
         // `loading` starts true for the first load. A later refresh keeps the
         // page mounted, so its local state (a "restored" message) survives;
@@ -66,17 +78,19 @@ export class AppStore {
         if (this.error !== null) this.loading = true;
         try {
             const seen = this.changeCount;
-            const [config, runtime, days] = await Promise.all([
+            const [config, runtime, today, history] = await Promise.all([
                 loadConfig(),
                 loadRuntime(),
-                loadDays(),
+                loadToday(),
+                loadHistory(),
             ]);
             // A write landed while reading: the snapshot may predate it, and
             // the event was applied to state this assignment would overwrite.
             if (this.changeCount !== seen) return this.load();
             this.config = config;
             this.runtime = runtime;
-            this.days = days;
+            this.today = today;
+            this.history = history;
             this.now = Date.now();
             this.error = null;
         } catch (error) {
@@ -91,7 +105,8 @@ export class AppStore {
         const next = applyChanges(this.data, change);
         this.config = next.config;
         this.runtime = next.runtime;
-        this.days = next.days;
+        this.today = next.today;
+        this.history = next.history;
     }
 
     private startTick(): void {

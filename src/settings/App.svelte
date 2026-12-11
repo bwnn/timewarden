@@ -144,7 +144,7 @@ function applyRule(rule: Rule): void {
 
 function addRule(): void {
     if (!draft) return;
-    draft.rules = [...draft.rules, newRule(Date.now())];
+    draft.rules = [...draft.rules, newRule()];
     startEditing(draft.rules.length - 1, true);
     attempted = false;
 }

@@ -7,12 +7,13 @@ import { EXEMPT_REFUSAL_TEXT, type ExemptionView } from '../view';
 
 interface Props {
     tabId: number | null;
-    ruleId: string | null;
+    /** Show the section: the tab matches at least one rule. */
+    enabled: boolean;
     view: ExemptionView;
     allowanceLeftSeconds: number;
 }
 
-let { tabId, ruleId, view, allowanceLeftSeconds }: Props = $props();
+let { tabId, enabled, view, allowanceLeftSeconds }: Props = $props();
 
 let busy = $state(false);
 let refusal = $state<string | null>(null);
@@ -44,7 +45,7 @@ async function endExemption(): Promise<void> {
 }
 </script>
 
-{#if ruleId}
+{#if enabled}
     <section class="border-b border-[var(--border)] px-4 py-4" aria-label="Exempt this page">
         {#if view.kind === 'active'}
             <div class="flex min-h-8 items-center justify-between gap-3">
@@ -69,7 +70,8 @@ async function endExemption(): Promise<void> {
             </div>
         {:else if view.kind === 'other'}
             <p class="text-sm text-[var(--text-muted)]">
-                Another page is exempt. End it here before exempting this one.
+                Another page is exempt (<span class="break-all text-[var(--text)]">{view.url}</span
+                >). End it here before exempting this one.
             </p>
             <div class="mt-2">
                 <Button variant="secondary" size="sm" disabled={busy} onclick={endExemption}>

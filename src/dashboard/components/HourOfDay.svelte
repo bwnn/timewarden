@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { Evaluation } from '$core/evaluate';
-import type { Day } from '$core/model';
+import type { Config, Day, Runtime } from '$core/model';
 import Card from '../../ui/components/Card.svelte';
 import SegmentedControl from '../../ui/components/SegmentedControl.svelte';
 import Select from '../../ui/components/Select.svelte';
@@ -12,13 +12,15 @@ interface RuleOption {
 }
 
 interface Props {
+    config: Config;
     days: Day[];
+    runtime: Runtime;
     evaluation: Evaluation;
     rangeDays: number;
     ruleOptions: RuleOption[];
 }
 
-let { days, evaluation, rangeDays, ruleOptions }: Props = $props();
+let { config, days, runtime, evaluation, rangeDays, ruleOptions }: Props = $props();
 
 const METRICS: readonly { value: HourMetric; label: string }[] = [
     { value: 'time', label: 'Time' },
@@ -29,7 +31,7 @@ let metric = $state<HourMetric>('time');
 let ruleFilter = $state('all');
 
 const ruleId = $derived(ruleFilter === 'all' ? null : ruleFilter);
-const data = $derived(buildHourOfDay(days, evaluation, rangeDays, metric, ruleId));
+const data = $derived(buildHourOfDay(config, days, runtime, evaluation, rangeDays, metric, ruleId));
 
 function cellStyle(cell: HourCell): string {
     if (cell.value <= 0 || data.maxValue <= 0) return 'background-color: var(--bar-empty)';

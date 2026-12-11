@@ -1,15 +1,25 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
     loadConfig,
-    loadDays,
+    loadHistory,
     loadRuntime,
+    loadToday,
     saveConfig,
-    saveDays,
+    saveHistory,
     saveRuntime,
+    saveToday,
 } from '$core/storage';
-import { at, makeConfig, makeDay, makeRule, makeRuleDay, makeRuntime } from '../test/factories';
+import {
+    at,
+    makeConfig,
+    makeDay,
+    makeRule,
+    makeRuleDay,
+    makeRuntime,
+    makeSession,
+} from '../test/factories';
 import { installFakeBrowser } from '../test/fake-browser';
-import { applyChanges, evaluateData, mergeDays } from './store-data';
+import { applyChanges, dayList, evaluateData } from './store-data';
 
 const TODAY = '2026-01-16';
 const fake = installFakeBrowser();
@@ -18,21 +28,23 @@ beforeEach(() => {
     fake.reset();
 });
 
-describe('mergeDays', () => {
-    it('keeps the list sorted and replaces a date that changed', () => {
-        const oldDay = makeDay('2026-01-16', { 'rule-1': makeRuleDay(100) });
-        const merged = mergeDays(
-            [oldDay, makeDay('2026-01-14')],
-            [makeDay('2026-01-15'), makeDay('2026-01-16', { 'rule-1': makeRuleDay(200) })],
-        );
+describe('dayList', () => {
+    it('merges history and today by date, oldest first', () => {
+        const merged = dayList(makeDay(TODAY), [makeDay('2026-01-15'), makeDay('2026-01-14')]);
 
         expect(merged.map((day) => day.date)).toEqual(['2026-01-14', '2026-01-15', '2026-01-16']);
-        expect(merged[2].rules['rule-1'].seconds).toBe(200);
     });
 
-    it('leaves the current list alone when nothing changed', () => {
-        const days = [makeDay('2026-01-16')];
-        expect(mergeDays(days, [])).toEqual(days);
+    it('lets today replace a history day with the same date', () => {
+        const today = makeDay(TODAY, { exemptSeconds: 60 });
+        const merged = dayList(today, [makeDay(TODAY, { exemptSeconds: 1 })]);
+
+        expect(merged).toHaveLength(1);
+        expect(merged[0]?.exemptSeconds).toBe(60);
+    });
+
+    it('works without a today day', () => {
+        expect(dayList(null, [makeDay('2026-01-15')])).toEqual([makeDay('2026-01-15')]);
     });
 });
 
@@ -40,75 +52,72 @@ describe('applyChanges', () => {
     it('replaces only the keys present in the change set', () => {
         const config = makeConfig([makeRule()]);
         const runtime = makeRuntime();
-        const days = [makeDay('2026-01-16')];
+        const today = makeDay(TODAY);
+        const history = [makeDay('2026-01-15')];
 
         const next = applyChanges(
-            { config, runtime, days },
+            { config, runtime, today, history },
             { runtime: { ...runtime, focus: { startedAt: 1, endsAt: 2 } } },
         );
 
         expect(next.config).toBe(config);
-        expect(next.days).toBe(days);
+        expect(next.today).toBe(today);
+        expect(next.history).toBe(history);
         expect(next.runtime.focus).toEqual({ startedAt: 1, endsAt: 2 });
     });
 
-    it('merges changed days instead of dropping the rest', () => {
-        const days = [makeDay('2026-01-14'), makeDay(TODAY, { 'rule-1': makeRuleDay(10) })];
+    it('applies today and history changes independently', () => {
         const next = applyChanges(
-            { config: makeConfig([]), runtime: makeRuntime(), days },
-            { days: [makeDay(TODAY, { 'rule-1': makeRuleDay(90) })] },
+            { config: makeConfig([]), runtime: makeRuntime(), today: null, history: [] },
+            { today: makeDay(TODAY), history: [makeDay('2026-01-15')] },
         );
 
-        expect(next.days).toHaveLength(2);
-        expect(next.days[1].rules['rule-1'].seconds).toBe(90);
+        expect(next.today?.date).toBe(TODAY);
+        expect(next.history.map((day) => day.date)).toEqual(['2026-01-15']);
     });
 
-    it('drops days whose keys were removed', async () => {
-        const days = [makeDay('2026-01-14'), makeDay('2026-01-15'), makeDay(TODAY)];
-        const next = applyChanges(
-            { config: makeConfig([]), runtime: makeRuntime(), days },
-            { removedDays: ['2026-01-14', '2026-01-15'] },
-        );
-        expect(next.days.map((day) => day.date)).toEqual([TODAY]);
-    });
-
-    it('reports removed day keys from storage events', async () => {
-        await saveDays([makeDay('2026-01-14')]);
+    it('reports the new history array from a storage event', async () => {
+        await saveHistory([makeDay('2026-01-14')]);
         const { onStorageChange } = await import('$core/storage');
         const seen: string[][] = [];
         const stop = onStorageChange((change) => {
-            if (change.removedDays) seen.push(change.removedDays);
+            if (change.history) seen.push(change.history.map((day) => day.date));
         });
-        await browser.storage.local.remove('day:2026-01-14');
+        await saveHistory([makeDay('2026-01-14'), makeDay('2026-01-15')]);
         stop();
-        expect(seen).toEqual([['2026-01-14']]);
+        expect(seen).toEqual([['2026-01-14', '2026-01-15']]);
     });
 });
 
 describe('evaluateData', () => {
-    it('evaluates storage data with in-flight tracking', () => {
+    it('evaluates sessions with in-flight tracking', () => {
         const now = at(2026, 1, 16, 10, 0);
-        const rule = makeRule();
+        const start = at(2026, 1, 16, 9, 0);
         const data = {
-            config: makeConfig([rule]),
-            days: [makeDay(TODAY, { 'rule-1': makeRuleDay(580) })],
+            config: makeConfig([makeRule()]),
+            today: makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [makeSession('rule-1', start, start + 580_000)],
+            }),
+            history: [],
             runtime: makeRuntime({
-                tracking: {
-                    'rule-1': {
-                        startedAt: now - 30_000,
-                        sessionStartedAt: now - 30_000,
-                        reason: 'focused',
+                open: [
+                    {
+                        ruleId: 'rule-1',
                         site: 'example.com',
+                        reason: 'focused',
+                        start: now - 30_000,
+                        lastSeen: now,
                     },
-                },
+                ],
             }),
         };
 
         const evaluation = evaluateData(data, now);
 
         expect(evaluation.today).toBe(TODAY);
-        expect(evaluation.rules['rule-1'].usedTodaySeconds).toBe(610);
-        expect(evaluation.rules['rule-1'].block?.reason).toBe('limit');
+        expect(evaluation.rules['rule-1']?.usedTodaySeconds).toBe(610);
+        expect(evaluation.rules['rule-1']?.block?.reason).toBe('limit');
     });
 
     it('evaluates the config, runtime and days the store loads from storage', async () => {
@@ -117,21 +126,30 @@ describe('evaluateData', () => {
         const runtime = makeRuntime({
             focus: { startedAt: now - 60_000, endsAt: now + 60_000 },
         });
+        const start = at(2026, 1, 16, 9, 0);
         await saveConfig(config);
         await saveRuntime(runtime);
-        await saveDays([makeDay(TODAY, { 'rule-1': makeRuleDay(120) })]);
+        await saveToday(
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [makeSession('rule-1', start, start + 120_000)],
+            }),
+        );
+        await saveHistory([makeDay('2026-01-15')]);
 
+        const today = await loadToday();
         const evaluation = evaluateData(
             {
                 config: await loadConfig(),
                 runtime: await loadRuntime(),
-                days: await loadDays(),
+                today,
+                history: await loadHistory(),
             },
             now,
         );
 
-        expect(evaluation.rules['rule-1'].usedTodaySeconds).toBe(120);
-        expect(evaluation.rules['rule-1'].block?.reason).toBe('focus');
+        expect(evaluation.rules['rule-1']?.usedTodaySeconds).toBe(120);
+        expect(evaluation.rules['rule-1']?.block?.reason).toBe('focus');
         expect(evaluation.focus).not.toBeNull();
     });
 });

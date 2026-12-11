@@ -9,7 +9,8 @@
  */
 
 import { formatDuration } from '$core/format';
-import type { BlockSchedule, Day, Rule, Settings, Threshold, Weekday } from '$core/model';
+import type { BlockedHours, Day, Rule, Settings, Threshold, Weekday } from '$core/model';
+import { ruleSeconds } from '$core/sessions';
 import type { FieldError } from '$core/validate';
 
 /** The weekly limit a rule gets when the user switches the weekly toggle on. */
@@ -136,16 +137,16 @@ export function weekdaysLabel(days: readonly Weekday[]): string {
 }
 
 /** "Mon–Fri 09:00–17:00 (next day)". */
-export function scheduleLabel(schedule: BlockSchedule): string {
-    const crossesMidnight = schedule.end <= schedule.start;
-    const window = `${schedule.start}–${schedule.end}`;
-    return `${weekdaysLabel(schedule.days)} ${window}${crossesMidnight ? ' (next day)' : ''}`;
+export function blockedHoursWindowLabel(window: BlockedHours): string {
+    const crossesMidnight = window.end <= window.start;
+    const hours = `${window.start}–${window.end}`;
+    return `${weekdaysLabel(window.days)} ${hours}${crossesMidnight ? ' (next day)' : ''}`;
 }
 
 /** Every window, or "No blocked hours". */
-export function schedulesLabel(schedules: readonly BlockSchedule[]): string {
-    if (schedules.length === 0) return 'No blocked hours';
-    return schedules.map(scheduleLabel).join(' · ');
+export function blockedHoursLabel(windows: readonly BlockedHours[]): string {
+    if (windows.length === 0) return 'No blocked hours';
+    return windows.map(blockedHoursWindowLabel).join(' · ');
 }
 
 /** "Daily 1h · Weekly 10h". */
@@ -167,5 +168,8 @@ export function usedTodaySeconds(
 ): number {
     const status = evaluation.rules[ruleId];
     if (status) return status.usedTodaySeconds;
-    return days.find((day) => day.date === evaluation.today)?.rules[ruleId]?.seconds ?? 0;
+    return ruleSeconds(
+        days.find((day) => day.date === evaluation.today),
+        ruleId,
+    );
 }

@@ -7,7 +7,6 @@ import {
     matchingRules,
     normalizeRuleInput,
     parseRulePattern,
-    ruleForUrl,
     rulesForUrl,
 } from './rules';
 
@@ -227,40 +226,6 @@ describe('specificity ordering', () => {
             'Example.com',
             'example.com',
         ]);
-    });
-});
-
-describe('ruleForUrl', () => {
-    const broad = makeRule({ id: 'broad', patterns: ['youtube.com'] });
-    const shorts = makeRule({ id: 'shorts', patterns: ['youtube.com/shorts'] });
-
-    it('returns the most specific rule and the pattern that matched', () => {
-        expect(ruleForUrl('https://youtube.com/shorts/abc', [broad, shorts])).toEqual({
-            rule: shorts,
-            pattern: 'youtube.com/shorts',
-        });
-        expect(ruleForUrl('https://youtube.com/watch', [broad, shorts])).toEqual({
-            rule: broad,
-            pattern: 'youtube.com',
-        });
-    });
-
-    it('returns null without a match or for non-http URLs', () => {
-        expect(ruleForUrl('https://example.com/', [broad, shorts])).toBeNull();
-        expect(ruleForUrl('about:blank', [broad])).toBeNull();
-    });
-
-    it('ignores disabled rules', () => {
-        const disabled = makeRule({ id: 'off', patterns: ['example.com'], enabled: false });
-        expect(ruleForUrl('https://example.com/', [disabled])).toBeNull();
-    });
-
-    it('picks the most specific pattern of a multi-pattern rule', () => {
-        const rule = makeRule({ id: 'multi', patterns: ['*.example.com', 'example.com/shorts'] });
-        expect(ruleForUrl('https://www.example.com/shorts', [rule])).toEqual({
-            rule,
-            pattern: 'example.com/shorts',
-        });
     });
 });
 

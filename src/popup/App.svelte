@@ -15,10 +15,16 @@ let tab = $state<{ id?: number; url?: string } | null>(null);
 let tabLoaded = $state(false);
 
 const site = $derived(currentSite(store.config, tab));
-const rule = $derived(
-    site.ruleId ? (store.config.rules.find((item) => item.id === site.ruleId) ?? null) : null,
+const cards = $derived(
+    site.rules.flatMap((match) => {
+        const rule = store.config.rules.find((item) => item.id === match.ruleId);
+        const status = store.evaluation.rules[match.ruleId];
+        return rule && status
+            ? [{ ruleId: match.ruleId, ruleName: rule.name, pattern: match.pattern, status }]
+            : [];
+    }),
 );
-const status = $derived(site.ruleId ? (store.evaluation.rules[site.ruleId] ?? null) : null);
+const currentRuleId = $derived(site.rules[0]?.ruleId ?? null);
 const exemption = $derived(exemptionView(store.runtime, store.evaluation, site.tabId, store.now));
 
 async function loadTab(): Promise<void> {
@@ -87,13 +93,15 @@ onDestroy(() => store.destroy());
     </header>
 
     <Status loading={store.loading || !tabLoaded} error={store.error} onretry={reload}>
-        {#if rule && status}
-            <SiteCard
-                ruleName={rule.name}
-                pattern={site.pattern ?? rule.patterns[0] ?? ''}
-                {status}
-                now={store.now}
-            />
+        {#if cards.length > 0}
+            {#each cards as card (card.ruleId)}
+                <SiteCard
+                    ruleName={card.ruleName}
+                    pattern={card.pattern}
+                    status={card.status}
+                    now={store.now}
+                />
+            {/each}
         {:else}
             <section class="border-b border-[var(--border)] px-4 py-6">
                 <div class="flex flex-col items-center gap-2 text-center">
@@ -111,15 +119,15 @@ onDestroy(() => store.destroy());
 
         <FocusPanel focus={store.evaluation.focus} now={store.now} />
 
-        {#if rule && status}
+        {#if cards.length > 0}
             <ExemptControl
                 tabId={site.tabId}
-                ruleId={site.ruleId}
+                enabled={true}
                 view={exemption}
                 allowanceLeftSeconds={store.evaluation.exemptLeftSeconds}
             />
         {/if}
 
-        <RuleList config={store.config} evaluation={store.evaluation} currentRuleId={site.ruleId} />
+        <RuleList config={store.config} evaluation={store.evaluation} {currentRuleId} />
     </Status>
 </main>
