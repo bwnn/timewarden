@@ -292,19 +292,32 @@ union from `core/messages`, so each command gets its result type. These are the
 only writes the UI performs: `exempt.start`, `exempt.end`, `focus.start`,
 `focus.extend`, `focus.end` and `backup.import` (settings).
 
-`src/ui/components/` holds the shared primitives: `Button` (primary,
-secondary, danger, ghost; small or medium; disabled), `Card`, native `Dialog`
-(unique ids from `$props.id()`, focus moves in and returns on close, Escape
-cancels, optional type-to-confirm), `Field` (label, hint, error and a unique id
-passed to the input through a snippet parameter), accessible `Toggle`,
-`DurationInput` (hours + minutes to seconds, clamped), `TimeInput`, `Status`
-(loading/error with retry/empty), `Meter`, and the reusable editors
-`PatternListEditor`, `ThresholdListEditor` and `ScheduleEditor`. Colour tokens
-(`--surface`, `--surface-muted`, `--border`, `--text`, `--text-muted`,
-`--primary`, `--danger`, `--warning`, `--success`, `--focus`, `--chart-1…5`,
-`--bar-empty`, `--overlay`) live in `src/app.css` with dark values under
-`.dark`; views use them through Tailwind arbitrary values, never a literal
-colour.
+`src/ui/components/` is the design system; views compose it rather than styling
+raw elements. Tokens live in `src/app.css` with dark values under `.dark`:
+`--bg` (page behind cards), `--surface`, `--surface-muted`, `--surface-hover`,
+`--border`, `--border-strong`, `--text`, `--text-muted`, `--primary` (with
+`-hover`, `-soft` and `--on-primary`), `--danger`, `--warning`, `--success`,
+`--focus` (each with a `-soft` fill), `--chart-1…5`, `--bar-empty`, `--overlay`.
+Views use them through Tailwind arbitrary values, never a literal colour. The
+same file documents the type scale (12px minimum) and the two control heights,
+32px (`sm`) and 36px (`md`), shared by buttons, inputs, selects and segmented
+controls so a row of controls lines up; `.tw-control` is the one text-field
+look.
+
+- Controls: `Button` (primary, secondary, ghost, danger, danger-ghost; sm/md;
+  leading icon, icon-only, link and full-width forms), `Input` (text or number
+  with a unit suffix), `Select`, `TimeInput`, `DurationInput` (one row of hours
+  and minutes, clamped), `SegmentedControl` (radio pill group), accessible
+  `Toggle`, `Checkbox`.
+- Layout: `PageHeader`, `Card` (icon, title, description, actions, anchor id,
+  flush body for tables), `Field` (stacked label, hint, error; ids passed to
+  the control through a snippet parameter), `SettingRow` (label left, control
+  in a fixed-width right column).
+- Display: `Icon` (the one stroke icon set), `Badge`, `Tag` (monospace pattern
+  chip), `Stat`, `Meter`, `Alert`, `Status` (loading/error with retry/empty),
+  native `Dialog` (focus moves in and returns, Escape cancels, optional
+  type-to-confirm).
+- Editors: `PatternListEditor`, `ThresholdListEditor`, `ScheduleEditor`.
 
 Pages:
 
@@ -322,7 +335,9 @@ Pages:
   the original URL when the block lifts while the page is open.
 - Settings — one draft of the whole `Config`, saved with `saveConfig` after
   `validateConfig`; validation errors appear next to their field and a failed
-  write stays visible. General: reset time, week start, grace, exemption
+  write stays visible. Sections run Rules, General, Default notifications,
+  Backup, with a sticky section nav on wide screens and a sticky save bar
+  aligned to the content column. General: reset time, week start, grace, exemption
   allowance and countdown, theme. Default notifications: master switch plus the
   daily and weekly threshold lists. Rules: one card per rule with today's
   usage, add/edit/disable/delete, and a rule editor for name, patterns, daily
@@ -338,7 +353,8 @@ Pages:
   budget, budget blocks), rule rows including deleted rule ids with per-site
   totals, hour-of-day sums, axis ticks and X-label thinning.
   `src/dashboard/components/` renders the summary tiles, the hand-built SVG
-  stacked bar chart (focusable bars, hover and focus tooltip, table view), the
+  stacked bar chart (drawn at the measured container width so labels stay at
+  their real size; focusable bars, hover and focus tooltip, table view), the
   sortable and expandable rule table (rule id with copy), the hour-of-day
   heatmap and the exemption tile. Live detail for the current page stays in the
   popup.
