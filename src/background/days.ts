@@ -1,85 +1,63 @@
 /**
- * In-memory day entries with dirty tracking.
+ * In-memory `today` + finished `history` with dirty tracking.
  *
- * The engine keeps only this week's days (plus today) in memory; `DayStore`
- * owns that map, creates `RuleDay` entries with their limit snapshots, and
- * writes back only the days that actually changed. `runtime` and `day:*` have
- * exactly one writer (the background), so nothing here has to merge.
+ * `DayStore` owns the current day and the history array, creates `RuleDay`
+ * entries with their limit snapshots, and writes back only the keys that
+ * actually changed. The background is the only writer of both keys, so nothing
+ * here has to merge.
  */
 
-import { MAX_DAY_KEYS } from '../core/defaults';
-import type { Day, Rule, RuleDay, Weekday } from '../core/model';
-import { weekDates } from '../core/periods';
-import { emptyDay, emptyRuleDay, loadDays, removeDays, saveDays } from '../core/storage';
-
-/**
- * Seconds of the interval [startMs, endMs) per local hour of day. A flush can
- * span an hour boundary, and the whole interval must not land in the hour the
- * flush happened in.
- */
-export function splitByHour(startMs: number, endMs: number): Array<[number, number]> {
-    const parts: Array<[number, number]> = [];
-    let cursor = startMs;
-    while (cursor < endMs) {
-        const date = new Date(cursor);
-        const nextHour = new Date(
-            date.getFullYear(),
-            date.getMonth(),
-            date.getDate(),
-            date.getHours() + 1,
-        ).getTime();
-        const end = Math.min(endMs, nextHour);
-        parts.push([date.getHours(), (end - cursor) / 1_000]);
-        cursor = end;
-    }
-    return parts;
-}
+import { MAX_HISTORY_DAYS } from '../core/defaults';
+import type { Day, Rule, RuleDay, Session } from '../core/model';
+import { addDays, dayFor, dayStartMs } from '../core/periods';
+import {
+    emptyDay,
+    emptyRuleDay,
+    loadHistory,
+    loadToday,
+    saveHistory,
+    saveToday,
+} from '../core/storage';
 
 export class DayStore {
-    private byDate = new Map<string, Day>();
-    /** Dates already read from storage (present or known absent). */
-    private loaded = new Set<string>();
-    private dirty = new Set<string>();
+    private today: Day = emptyDay('');
+    private history: Day[] = [];
+    private dirtyToday = false;
+    private dirtyHistory = false;
 
     /** `resolveRule` supplies the snapshot when a day entry is first created. */
     constructor(private readonly resolveRule: (ruleId: string) => Rule | undefined) {}
 
-    /** Load the week containing `today`, replacing what is in memory. */
-    async loadWeek(today: string, weekStartDay: Weekday): Promise<void> {
-        const dates = weekDates(today, weekStartDay);
-        this.loaded = new Set(dates);
-        const days = await loadDays(dates);
-        this.byDate = new Map(days.map((day) => [day.date, day]));
-        this.dirty.clear();
+    /**
+     * Load `today` and `history` and return the stored today's date (or
+     * `fallbackDate` when nothing is stored). A stored today from an earlier
+     * date is kept as today: the engine anchors to it so its first reconcile
+     * runs a full rollover (sessions split at the reset, grace and exemption
+     * cleared). A stored today from a later date (clock moved back) is rolled
+     * straight to `fallbackDate`.
+     */
+    async load(fallbackDate: string): Promise<string> {
+        const [storedToday, storedHistory] = await Promise.all([loadToday(), loadHistory()]);
+        this.history = storedHistory;
+        this.today = storedToday ?? emptyDay(fallbackDate);
+        this.dirtyToday = false;
+        this.dirtyHistory = false;
+        if (this.today.date > fallbackDate) this.rollover(fallbackDate);
+        return this.today.date;
     }
 
-    /** Load week days a settings change (e.g. another week start) added. */
-    async ensureWeek(today: string, weekStartDay: Weekday): Promise<void> {
-        const missing = weekDates(today, weekStartDay).filter((date) => !this.loaded.has(date));
-        if (missing.length === 0) return;
-        for (const date of missing) this.loaded.add(date);
-        for (const day of await loadDays(missing)) this.byDate.set(day.date, day);
+    /** History + today, for evaluate and notify. */
+    days(): Day[] {
+        return [...this.history, this.today];
     }
 
-    values(): Day[] {
-        return [...this.byDate.values()];
+    todayDay(): Day {
+        return this.today;
     }
 
     get(date: string): Day | undefined {
-        return this.byDate.get(date);
-    }
-
-    day(date: string): Day {
-        let day = this.byDate.get(date);
-        if (!day) {
-            day = emptyDay(date);
-            this.byDate.set(date, day);
-        }
-        return day;
-    }
-
-    existingRuleDay(date: string, ruleId: string): RuleDay | null {
-        return this.byDate.get(date)?.rules[ruleId] ?? null;
+        if (date === this.today.date) return this.today;
+        return this.history.find((day) => day.date === date);
     }
 
     /**
@@ -87,57 +65,112 @@ export class DayStore {
      * from the rule; later config edits do not change that snapshot.
      */
     ruleDay(date: string, rule: Rule): RuleDay {
-        const day = this.day(date);
-        const existing = day.rules[rule.id];
-        if (existing) return existing;
+        const day = this.dayForDate(date);
+        const existing = day.rules.find((candidate) => candidate.ruleId === rule.id);
+        if (existing) {
+            this.mark(day.date);
+            return existing;
+        }
         const created = emptyRuleDay(rule);
-        day.rules[rule.id] = created;
-        this.mark(date);
+        day.rules.push(created);
+        this.mark(day.date);
         return created;
     }
 
-    addSeconds(date: string, ruleId: string, site: string, seconds: number, at: number): void {
-        if (seconds <= 0) return;
-        const ruleDay = this.existingRuleDay(date, ruleId) ?? this.createRuleDay(date, ruleId);
-        if (!ruleDay) return;
-        ruleDay.seconds += seconds;
-        ruleDay.bySite[site] = (ruleDay.bySite[site] ?? 0) + seconds;
-        for (const [hour, part] of splitByHour(at - seconds * 1_000, at)) {
-            ruleDay.secondsByHour[hour] += part;
+    existingRuleDay(date: string, ruleId: string): RuleDay | null {
+        return this.get(date)?.rules.find((candidate) => candidate.ruleId === ruleId) ?? null;
+    }
+
+    /**
+     * Append a closed stretch, splitting it at reset boundaries so each piece
+     * goes to the day of its own date. Pieces older than the kept range are
+     * dropped. The rule's `RuleDay` is created for each day touched; a rule
+     * that no longer exists still records its session.
+     */
+    record(session: Session, resetTime: string): void {
+        if (session.end <= session.start) return;
+
+        const oldestKept = addDays(this.today.date, -MAX_HISTORY_DAYS);
+        let cursor = session.start;
+        while (cursor < session.end) {
+            const date = dayFor(cursor, resetTime);
+            const nextReset = dayStartMs(addDays(date, 1), resetTime);
+            const end = Math.min(session.end, nextReset);
+            if (end <= cursor) break;
+
+            if (date >= oldestKept && date <= this.today.date) {
+                const day = this.dayForDate(date);
+                day.sessions.push({
+                    ruleId: session.ruleId,
+                    site: session.site,
+                    start: cursor,
+                    end,
+                });
+                this.mark(day.date);
+                const rule = this.resolveRule(session.ruleId);
+                if (rule) this.ruleDay(date, rule);
+            }
+
+            cursor = end;
         }
-        this.mark(date);
     }
 
-    /** Create an entry from the current rule; null when the rule is gone. */
-    private createRuleDay(date: string, ruleId: string): RuleDay | null {
-        const rule = this.resolveRule(ruleId);
-        return rule ? this.ruleDay(date, rule) : null;
+    /** Finish today, keep the newest 34 finished days, start a fresh today. */
+    rollover(nextDate: string): void {
+        this.history.push(this.today);
+        this.today = emptyDay(nextDate);
+        this.sortHistory();
+        this.trimHistory();
+        this.dirtyToday = true;
+        this.dirtyHistory = true;
     }
 
-    mark(date: string): void {
-        this.dirty.add(date);
+    /** Replace both keys, for a backup import. */
+    replace(today: Day, history: readonly Day[]): void {
+        this.today = structuredClone(today);
+        this.history = structuredClone([...history]);
+        this.sortHistory();
+        this.trimHistory();
+        this.dirtyToday = true;
+        this.dirtyHistory = true;
     }
 
     async persist(): Promise<void> {
-        if (this.dirty.size === 0) return;
-        const days: Day[] = [];
-        for (const date of this.dirty) {
-            const day = this.byDate.get(date);
-            if (day) days.push(day);
+        if (this.dirtyHistory) {
+            await saveHistory(this.history);
+            this.dirtyHistory = false;
         }
-        this.dirty.clear();
-        await saveDays(days);
+        if (this.dirtyToday) {
+            await saveToday(this.today);
+            this.dirtyToday = false;
+        }
     }
 
-    /** Keep at most 35 day keys, dropping the oldest. */
-    async prune(): Promise<void> {
-        const all = await loadDays();
-        const excess = all.slice(0, Math.max(0, all.length - MAX_DAY_KEYS));
-        if (excess.length === 0) return;
-        await removeDays(excess.map((day) => day.date));
-        for (const day of excess) {
-            this.byDate.delete(day.date);
-            this.loaded.delete(day.date);
+    private dayForDate(date: string): Day {
+        if (date === this.today.date) return this.today;
+        const existing = this.history.find((day) => day.date === date);
+        if (existing) return existing;
+
+        const day = emptyDay(date);
+        this.history.push(day);
+        this.sortHistory();
+        this.dirtyHistory = true;
+        return day;
+    }
+
+    /** Mark the key holding a date dirty. */
+    mark(date: string): void {
+        if (date === this.today.date) this.dirtyToday = true;
+        else this.dirtyHistory = true;
+    }
+
+    private sortHistory(): void {
+        this.history.sort((a, b) => a.date.localeCompare(b.date));
+    }
+
+    private trimHistory(): void {
+        if (this.history.length > MAX_HISTORY_DAYS) {
+            this.history = this.history.slice(this.history.length - MAX_HISTORY_DAYS);
         }
     }
 }

@@ -10,7 +10,7 @@
  * would shift windows by an hour on DST days.
  */
 
-import type { BlockSchedule, Weekday } from './model';
+import type { BlockedHours, Weekday } from './model';
 import { parseTimeOfDay } from './periods';
 
 /** One day is enough: a window shorter than 24 h starts no earlier. */
@@ -30,14 +30,14 @@ function minutesOfDay(hours: number, minutes: number): number {
     return hours * 60 + minutes;
 }
 
-function buildIntervals(schedules: readonly BlockSchedule[], now: Date): Interval[] {
+function buildIntervals(blockedHours: readonly BlockedHours[], now: Date): Interval[] {
     const intervals: Interval[] = [];
 
-    for (const schedule of schedules) {
-        if (!schedule || schedule.days.length === 0) continue;
+    for (const window of blockedHours) {
+        if (!window || window.days.length === 0) continue;
 
-        const startTime = parseTimeOfDay(schedule.start);
-        const endTime = parseTimeOfDay(schedule.end);
+        const startTime = parseTimeOfDay(window.start);
+        const endTime = parseTimeOfDay(window.end);
         if (!startTime || !endTime) continue;
 
         const startMinutes = minutesOfDay(startTime.hours, startTime.minutes);
@@ -56,7 +56,7 @@ function buildIntervals(schedules: readonly BlockSchedule[], now: Date): Interva
 
             // The weekday of the locally resolved start, so a cross-midnight
             // window belongs to the day it starts on.
-            if (!schedule.days.includes(start.getDay() as Weekday)) continue;
+            if (!window.days.includes(start.getDay() as Weekday)) continue;
 
             const end = crossesMidnight
                 ? new Date(
@@ -101,11 +101,14 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
 }
 
 /** Whether `now` falls inside a blocked-hours window. */
-export function isInBlockWindow(schedules: readonly BlockSchedule[], now: Date): BlockWindowState {
-    if (schedules.length === 0) return { active: false };
+export function isInBlockWindow(
+    blockedHours: readonly BlockedHours[],
+    now: Date,
+): BlockWindowState {
+    if (blockedHours.length === 0) return { active: false };
 
     const nowMs = now.getTime();
-    for (const interval of mergeIntervals(buildIntervals(schedules, now))) {
+    for (const interval of mergeIntervals(buildIntervals(blockedHours, now))) {
         if (nowMs >= interval.start.getTime() && nowMs < interval.end.getTime()) {
             return { active: true, endsAt: interval.end };
         }
@@ -118,15 +121,18 @@ export function isInBlockWindow(schedules: readonly BlockSchedule[], now: Date):
  * The next moment a window starts or ends, or null when no valid window is
  * configured. While blocked this is the end of the current stretch.
  */
-export function nextScheduleBoundary(schedules: readonly BlockSchedule[], now: Date): Date | null {
-    if (schedules.length === 0) return null;
+export function nextScheduleBoundary(
+    blockedHours: readonly BlockedHours[],
+    now: Date,
+): Date | null {
+    if (blockedHours.length === 0) return null;
 
-    const state = isInBlockWindow(schedules, now);
+    const state = isInBlockWindow(blockedHours, now);
     if (state.active) return state.endsAt;
 
     const nowMs = now.getTime();
     let next: Date | null = null;
-    for (const interval of buildIntervals(schedules, now)) {
+    for (const interval of buildIntervals(blockedHours, now)) {
         if (interval.start.getTime() > nowMs && (next === null || interval.start < next)) {
             next = interval.start;
         }

@@ -7,7 +7,7 @@ import type { Config, Rule, Settings, Threshold, ThresholdKind, Weekday } from '
 // Patterns and names
 export const MAX_PATTERNS = 20;
 export const MAX_NAME_LENGTH = 40;
-export const MAX_SCHEDULES = 10;
+export const MAX_BLOCKED_HOURS = 10;
 export const MAX_THRESHOLDS = 20;
 
 // Budgets (seconds)
@@ -32,7 +32,7 @@ export const DEFAULT_EXEMPTION_DELAY_SECONDS = 10;
 export const MAX_EXEMPTION_DELAY_SECONDS = 60;
 
 // Storage
-export const MAX_DAY_KEYS = 35;
+export const MAX_HISTORY_DAYS = 34;
 
 export const DEFAULT_RESET_TIME = '00:00';
 export const DEFAULT_WEEK_START_DAY: Weekday = 1;
@@ -41,12 +41,8 @@ export const DEFAULT_WEEK_START_DAY: Weekday = 1;
  * Two default thresholds: warn with ten minutes left today, and thirty minutes
  * left this week (weekly thresholds only apply to rules with a weekly limit).
  */
-const DEFAULT_DAILY_THRESHOLDS: Threshold[] = [
-    { id: 'default-daily-10m', enabled: true, kind: 'timeLeft', value: 600 },
-];
-const DEFAULT_WEEKLY_THRESHOLDS: Threshold[] = [
-    { id: 'default-weekly-30m', enabled: true, kind: 'timeLeft', value: 1_800 },
-];
+const DEFAULT_DAILY_THRESHOLDS: Threshold[] = [{ enabled: true, kind: 'timeLeft', value: 600 }];
+const DEFAULT_WEEKLY_THRESHOLDS: Threshold[] = [{ enabled: true, kind: 'timeLeft', value: 1_800 }];
 
 export const DEFAULT_SETTINGS: Settings = {
     resetTime: DEFAULT_RESET_TIME,
@@ -69,16 +65,13 @@ export const DEFAULT_CONFIG: Config = {
     settings: DEFAULT_SETTINGS,
 };
 
-/** A fresh threshold with a generated id. */
+/** A fresh threshold. Its identity is its kind and value, so there is no id. */
 export function newThreshold(kind: ThresholdKind = 'timeLeft', value = 600): Threshold {
-    return { id: crypto.randomUUID(), enabled: true, kind, value };
+    return { enabled: true, kind, value };
 }
 
-/**
- * A blank rule for the settings editor. `now` is a parameter so the core stays
- * free of `Date.now()`.
- */
-export function newRule(now: number, overrides: Partial<Rule> = {}): Rule {
+/** A blank rule for the settings editor. */
+export function newRule(overrides: Partial<Rule> = {}): Rule {
     return {
         id: crypto.randomUUID(),
         name: 'New rule',
@@ -86,9 +79,8 @@ export function newRule(now: number, overrides: Partial<Rule> = {}): Rule {
         enabled: true,
         dailyLimitSeconds: DEFAULT_DAILY_LIMIT_SECONDS,
         weeklyLimitSeconds: null,
-        schedules: [],
+        blockedHours: [],
         notifications: {},
-        createdAt: new Date(now).toISOString(),
         ...overrides,
     };
 }

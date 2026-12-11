@@ -36,27 +36,26 @@ describe('validateRule', () => {
         ['a tiny daily limit', { dailyLimitSeconds: 30 }, 'dailyLimitSeconds'],
         ['a tiny weekly limit', { weeklyLimitSeconds: 30 }, 'weeklyLimitSeconds'],
         [
-            'a bad schedule end',
-            { schedules: [{ id: 's', days: [1], start: '09:00', end: 'nope' }] },
-            'schedules.0.end',
+            'a bad blocked-hours end',
+            { blockedHours: [{ days: [1], start: '09:00', end: 'nope' }] },
+            'blockedHours.0.end',
         ],
         [
-            'a zero-length schedule',
-            { schedules: [{ id: 's', days: [1], start: '09:00', end: '09:00' }] },
-            'schedules.0.end',
+            'a zero-length blocked-hours window',
+            { blockedHours: [{ days: [1], start: '09:00', end: '09:00' }] },
+            'blockedHours.0.end',
         ],
         [
-            'a schedule without days',
-            { schedules: [{ id: 's', days: [], start: '09:00', end: '10:00' }] },
-            'schedules.0.days',
+            'a blocked-hours window without days',
+            { blockedHours: [{ days: [], start: '09:00', end: '10:00' }] },
+            'blockedHours.0.days',
         ],
         ['an empty rule id', { id: '' }, 'id'],
-        ['a bad created date', { createdAt: 'yesterday' }, 'createdAt'],
         [
             'a bad threshold value',
             {
                 notifications: {
-                    daily: [{ id: 't', enabled: true, kind: 'percentUsed', value: 0 }],
+                    daily: [makeThreshold({ kind: 'percentUsed', value: 0 })],
                 },
             },
             'notifications.daily.0.value',
@@ -67,7 +66,7 @@ describe('validateRule', () => {
                 notifications: {
                     weekly: [
                         // Deliberately wrong kind for the type; validation must reject it.
-                        { id: 't', enabled: true, kind: 'nope' as 'timeLeft', value: 60 },
+                        makeThreshold({ kind: 'nope' as 'timeLeft', value: 60 }),
                     ],
                 },
             },
@@ -79,6 +78,42 @@ describe('validateRule', () => {
         const result = validateRule(makeRule(overrides), []);
         expect(result.ok).toBe(false);
         if (!result.ok) expect(result.errors.map((error) => error.path)).toContain(path);
+    });
+
+    it('rejects a duplicate threshold in one list', () => {
+        const result = validateRule(
+            makeRule({
+                notifications: {
+                    daily: [
+                        makeThreshold({ kind: 'timeLeft', value: 600 }),
+                        makeThreshold({ kind: 'timeLeft', value: 600 }),
+                    ],
+                },
+            }),
+            [],
+        );
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.errors).toContainEqual({
+                path: 'notifications.daily.1',
+                message: 'This threshold is already in the list.',
+            });
+        }
+    });
+
+    it('allows the same value with a different kind', () => {
+        const result = validateRule(
+            makeRule({
+                notifications: {
+                    daily: [
+                        makeThreshold({ kind: 'timeLeft', value: 600 }),
+                        makeThreshold({ kind: 'percentUsed', value: 60 }),
+                    ],
+                },
+            }),
+            [],
+        );
+        expect(result.ok).toBe(true);
     });
 
     it('rejects a pattern that belongs to another rule', () => {
@@ -132,7 +167,7 @@ describe('validateSettings', () => {
             {
                 notifications: {
                     enabled: true,
-                    daily: [{ id: 't', enabled: true, kind: 'timeLeft', value: 1 }],
+                    daily: [makeThreshold({ kind: 'timeLeft', value: 1 })],
                     weekly: [],
                 },
             },
@@ -144,6 +179,28 @@ describe('validateSettings', () => {
         const result = validateSettings(makeSettings(overrides));
         expect(result.ok).toBe(false);
         if (!result.ok) expect(result.errors.map((error) => error.path)).toContain(path);
+    });
+
+    it('rejects a duplicate default threshold', () => {
+        const result = validateSettings(
+            makeSettings({
+                notifications: {
+                    enabled: true,
+                    daily: [
+                        makeThreshold({ kind: 'timeLeft', value: 600 }),
+                        makeThreshold({ kind: 'timeLeft', value: 600 }),
+                    ],
+                    weekly: [],
+                },
+            }),
+        );
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.errors).toContainEqual({
+                path: 'notifications.daily.1',
+                message: 'This threshold is already in the list.',
+            });
+        }
     });
 
     it('requires both default threshold lists', () => {
@@ -195,6 +252,26 @@ describe('validateConfig', () => {
         }
     });
 
+    it('rejects a duplicate threshold through the whole config', () => {
+        const rule = makeRule({
+            notifications: {
+                daily: [
+                    makeThreshold({ kind: 'percentUsed', value: 80 }),
+                    makeThreshold({ kind: 'percentUsed', value: 80 }),
+                ],
+            },
+        });
+        const result = validateConfig(makeConfig([rule]));
+
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.errors).toContainEqual({
+                path: 'rules.0.notifications.daily.1',
+                message: 'This threshold is already in the list.',
+            });
+        }
+    });
+
     it('reports settings errors with a settings prefix', () => {
         const result = validateConfig({
             rules: [],
@@ -215,13 +292,13 @@ describe('validateConfig', () => {
 
     it('keeps a valid threshold through the round trip', () => {
         const rule = makeRule({
-            notifications: { daily: [makeThreshold({ id: 'left', kind: 'timeLeft', value: 600 })] },
+            notifications: { daily: [makeThreshold({ kind: 'timeLeft', value: 600 })] },
         });
         const result = validateConfig(makeConfig([rule]));
         expect(result.ok).toBe(true);
         if (result.ok)
             expect(result.value.rules[0].notifications.daily).toEqual([
-                { id: 'left', enabled: true, kind: 'timeLeft', value: 600 },
+                { enabled: true, kind: 'timeLeft', value: 600 },
             ]);
     });
 });

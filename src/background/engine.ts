@@ -1,6 +1,6 @@
 /**
- * The engine: one in-memory view of config + runtime + this week's days, and
- * one serialized command queue over it.
+ * The engine: one in-memory view of config + runtime + today's day and the
+ * finished history, and one serialized command queue over it.
  *
  * Every browser event, alarm and message becomes a command. Commands run one
  * at a time (the queue is a promise chain), never await the queue themselves,
@@ -9,13 +9,13 @@
  * changed, update the badge and arm a single `tick` alarm for the next moment
  * anything could change without an event.
  *
- * The background is the only writer of `runtime` and `day:*`. Persisting only
- * changed keys keeps the 30 s flush cheap and avoids storage storms from the
- * one-second badge refreshes.
+ * The background is the only writer of `runtime`, `today` and `history`.
+ * Persisting only changed keys keeps the 30 s flush cheap and avoids storage
+ * storms from the one-second badge refreshes.
  */
 
 import { parseBackup } from '../core/backup';
-import { DEFAULT_CONFIG } from '../core/defaults';
+import { DEFAULT_CONFIG, MAX_HISTORY_DAYS } from '../core/defaults';
 import { type Evaluation, evaluate, isUrlBlocked } from '../core/evaluate';
 import { extendFocus, extendFocusBy, FOCUS_EXTEND_MINUTES } from '../core/focus';
 import {
@@ -24,19 +24,12 @@ import {
     type CommandResult,
     parseCommand,
 } from '../core/messages';
-import type { BlockReason, Config, Rule, Runtime, TrackReason } from '../core/model';
+import type { BlockReason, Config, OpenSession, Rule, Runtime, TrackReason } from '../core/model';
 import { dueNotifications, graceMessage } from '../core/notify';
-import { addDays, dayFor, dayStartMs } from '../core/periods';
-import { matchingRules, ruleForUrl } from '../core/rules';
-import {
-    loadConfig,
-    loadDays,
-    loadRuntime,
-    removeDays,
-    saveConfig,
-    saveDays,
-    saveRuntime,
-} from '../core/storage';
+import { addDays, dayFor, dayStartMs, nextResetMs } from '../core/periods';
+import { matchingRules, rulesForUrl } from '../core/rules';
+import { closeOpen } from '../core/sessions';
+import { emptyDay, loadConfig, loadRuntime, saveConfig, saveRuntime } from '../core/storage';
 import { validateConfig } from '../core/validate';
 import { type BadgeState, badgeFor } from './badge';
 import { DayStore } from './days';
@@ -68,7 +61,7 @@ interface DesiredTracking {
 /**
  * `storage.session` key marking that this browser session already ran the
  * engine. `storage.session` is cleared when the browser exits, so a missing
- * marker means persisted tracking predates a browser restart.
+ * marker means persisted sessions predate a browser restart.
  */
 const SESSION_MARKER_KEY = 'engineSession';
 
@@ -81,10 +74,6 @@ const MAX_RESUME_GAP_MS = 5 * 60_000;
 
 function isBudgetBlock(reason: BlockReason | undefined): boolean {
     return reason === 'limit' || reason === 'weekly';
-}
-
-function hourOf(ms: number): number {
-    return new Date(ms).getHours();
 }
 
 function notificationId(ruleId: string, keys: readonly string[]): string {
@@ -120,7 +109,7 @@ export class Engine {
         this.now = deps.now ?? Date.now;
         this.effects = deps.effects ?? createEffects();
         this.config = structuredClone(DEFAULT_CONFIG);
-        this.runtime = { tracking: {}, exemption: null, grace: {}, focus: null };
+        this.runtime = { open: [], exemption: null, grace: [], focus: null };
         this.store = new DayStore((ruleId) => this.ruleById(ruleId));
     }
 
@@ -235,7 +224,6 @@ export class Engine {
             this.config = result.value;
             const now = this.now();
             await this.rolloverIfNeeded(now);
-            await this.ensureWeekDays();
             await this.reconcile(now);
         });
     }
@@ -294,10 +282,10 @@ export class Engine {
         this.config = await loadConfig();
         this.runtime = await loadRuntime();
         const now = this.now();
-        this.today = dayFor(now, this.config.settings.resetTime);
-        await this.store.loadWeek(this.today, this.config.settings.weekStartDay);
+        // Anchor to the stored day; when the reset passed while the page was
+        // unloaded, the first reconcile rolls over from it.
+        this.today = await this.store.load(dayFor(now, this.config.settings.resetTime));
         await this.dropStaleSessions(now);
-        await this.anchorToTrackedDay();
 
         const idle = await browser.idle
             .queryState(IDLE_DETECTION_SECONDS)
@@ -316,22 +304,7 @@ export class Engine {
     }
 
     /**
-     * Live tracking that started before the last reset belongs to the day it
-     * started on. Start from that day so the first reconcile rolls it over and
-     * splits the time at the reset boundary instead of charging it all to the
-     * new day.
-     */
-    private async anchorToTrackedDay(): Promise<void> {
-        const starts = Object.values(this.runtime.tracking).map((tracking) => tracking.startedAt);
-        if (starts.length === 0) return;
-        const anchor = dayFor(Math.min(...starts), this.config.settings.resetTime);
-        if (anchor >= this.today) return;
-        this.today = anchor;
-        await this.store.loadWeek(anchor, this.config.settings.weekStartDay);
-    }
-
-    /**
-     * Persisted tracking resumes after an event-page unload, but must not
+     * Persisted sessions resume after an event-page unload, but must not
      * credit time from before a browser restart or across a machine sleep.
      * Such sessions end at their last flush; nothing past it is counted.
      */
@@ -344,26 +317,17 @@ export class Engine {
             await browser.storage.session.set({ [SESSION_MARKER_KEY]: true }).catch(() => {});
         }
 
-        for (const [ruleId, tracking] of Object.entries(this.runtime.tracking)) {
-            if (sameBrowserSession && now - tracking.startedAt <= MAX_RESUME_GAP_MS) continue;
-
-            // The session's length up to its last flush still counts toward
-            // the longest session of the day it ran on, if that is today.
-            const ruleDay =
-                dayFor(tracking.startedAt, this.config.settings.resetTime) === this.today
-                    ? this.store.existingRuleDay(this.today, ruleId)
-                    : null;
-            if (ruleDay) {
-                const seconds = Math.max(
-                    0,
-                    (tracking.startedAt - tracking.sessionStartedAt) / 1_000,
-                );
-                ruleDay.longestSessionSeconds = Math.max(ruleDay.longestSessionSeconds, seconds);
-                this.store.mark(this.today);
+        const kept: OpenSession[] = [];
+        for (const open of this.runtime.open) {
+            if (sameBrowserSession && now - open.lastSeen <= MAX_RESUME_GAP_MS) {
+                kept.push(open);
+                continue;
             }
-            delete this.runtime.tracking[ruleId];
+            const closed = closeOpen(open, open.lastSeen);
+            if (closed) this.store.record(closed, this.config.settings.resetTime);
             this.runtimeDirty = true;
         }
+        this.runtime.open = kept;
 
         const exemption = this.runtime.exemption;
         if (!exemption) return;
@@ -380,21 +344,15 @@ export class Engine {
         }
     }
 
-    /** Load week days that a settings change (e.g. another week start) added. */
-    private ensureWeekDays(): Promise<void> {
-        return this.store.ensureWeek(this.today, this.config.settings.weekStartDay);
-    }
-
     // ---------------------------------------------------------------------
     // Reconcile
     // ---------------------------------------------------------------------
 
     private async reconcile(now: number): Promise<void> {
         await this.rolloverIfNeeded(now);
-        await this.ensureWeekDays();
         this.clearExpiredFocus(now);
 
-        // Grace is decided from the tracking that existed before this pass, so
+        // Grace is decided from the sessions that existed before this pass, so
         // the stop that starts the grace is not mistaken for a new session.
         this.startGracePeriods(now);
 
@@ -415,7 +373,7 @@ export class Engine {
     private evaluate(now: number): Evaluation {
         return evaluate({
             config: this.config,
-            days: this.store.values(),
+            days: this.store.days(),
             runtime: this.runtime,
             now,
         });
@@ -441,23 +399,28 @@ export class Engine {
     /**
      * Start grace for rules whose budget ran out while they were tracked.
      * Grace shields only the budget reasons and starts at most once per rule
-     * per day; with `graceSeconds === 0` the block applies immediately.
+     * per day; with `graceSeconds === 0` the block applies immediately. The
+     * entry stays until rollover, so grace cannot start twice in one day.
      */
     private startGracePeriods(now: number): void {
         const graceSeconds = this.config.settings.graceSeconds;
         if (graceSeconds <= 0) return;
 
         const ev = this.evaluate(now);
-        for (const ruleId of Object.keys(this.runtime.tracking)) {
+        const ruleIds = new Set(this.runtime.open.map((open) => open.ruleId));
+        for (const ruleId of ruleIds) {
             const status = ev.rules[ruleId];
             const reason = status?.block?.reason;
             if (reason !== 'limit' && reason !== 'weekly') continue;
-            if (this.runtime.grace[ruleId]?.date === this.today) continue;
+            if (this.runtime.grace.some((entry) => entry.ruleId === ruleId)) continue;
 
-            this.runtime.grace[ruleId] = {
-                date: this.today,
-                endsAt: now + graceSeconds * 1_000,
-            };
+            this.runtime.grace.push({
+                ruleId,
+                endsAt: Math.min(
+                    now + graceSeconds * 1_000,
+                    nextResetMs(now, this.config.settings.resetTime),
+                ),
+            });
             this.runtimeDirty = true;
 
             if (!this.config.settings.notifications.enabled) continue;
@@ -471,36 +434,41 @@ export class Engine {
     /** Step 2–3: derive the desired sessions from tabs and apply the delta. */
     private applyTracking(ev: Evaluation, now: number): boolean {
         const desired = this.desiredTracking(ev, now);
+        const next: OpenSession[] = [];
         let changed = false;
 
-        for (const [ruleId, tracking] of Object.entries(this.runtime.tracking)) {
-            const want = desired.get(ruleId);
+        for (const open of this.runtime.open) {
+            const want = desired.get(open.ruleId);
             if (!want) {
-                this.stopTracking(ruleId, now);
+                this.closeSession(open, now);
                 changed = true;
                 continue;
             }
-            // A pattern change keeps the session but attributes the elapsed
-            // time to the pattern the tab was on.
-            if (tracking.site !== want.site) {
-                this.flushTracking(ruleId, now);
-                tracking.site = want.site;
-                this.runtimeDirty = true;
+            if (open.site !== want.site) {
+                // Close the stretch at the switch and start the new one at the
+                // same instant, so the two form one run.
+                this.closeSession(open, now);
+                next.push(this.openSession(want, now));
+                changed = true;
+                continue;
+            }
+            if (open.reason !== want.reason) {
+                open.reason = want.reason;
                 changed = true;
             }
-            if (tracking.reason !== want.reason) {
-                tracking.reason = want.reason;
-                this.runtimeDirty = true;
-                changed = true;
-            }
+            next.push(open);
         }
 
         for (const [ruleId, want] of desired) {
-            if (this.runtime.tracking[ruleId]) continue;
-            this.startTracking(want, now);
+            if (next.some((open) => open.ruleId === ruleId)) continue;
+            next.push(this.openSession(want, now));
             changed = true;
         }
 
+        if (changed) {
+            this.runtime.open = next;
+            this.runtimeDirty = true;
+        }
         return changed;
     }
 
@@ -518,79 +486,51 @@ export class Engine {
                 continue;
             }
 
-            const match = ruleForUrl(tab.url, this.config.rules);
-            if (!match) continue;
-            const status = ev.rules[match.rule.id];
-            if (!status || status.block || status.grace) continue;
+            for (const { rule, pattern } of rulesForUrl(tab.url, this.config.rules)) {
+                const status = ev.rules[rule.id];
+                if (!status || status.block || status.grace) continue;
 
-            const existing = desired.get(match.rule.id);
-            if (existing) {
-                // Focused wins over audible for the session's reason and site.
-                if (existing.reason === 'audible' && tab.reason === 'focused') {
-                    existing.reason = 'focused';
-                    existing.site = match.pattern;
+                const existing = desired.get(rule.id);
+                if (existing) {
+                    // Focused wins over audible for the session's reason and site.
+                    if (existing.reason === 'audible' && tab.reason === 'focused') {
+                        existing.reason = 'focused';
+                        existing.site = pattern;
+                    }
+                    continue;
                 }
-                continue;
+                desired.set(rule.id, { rule, site: pattern, reason: tab.reason });
             }
-            desired.set(match.rule.id, {
-                rule: match.rule,
-                site: match.pattern,
-                reason: tab.reason,
-            });
         }
 
         return desired;
     }
 
-    private startTracking(want: DesiredTracking, now: number): void {
-        this.runtime.tracking[want.rule.id] = {
-            startedAt: now,
-            sessionStartedAt: now,
-            reason: want.reason,
+    private openSession(want: DesiredTracking, now: number): OpenSession {
+        // Make sure today's RuleDay exists so the limits are snapshotted.
+        this.store.ruleDay(this.today, want.rule);
+        return {
+            ruleId: want.rule.id,
             site: want.site,
+            reason: want.reason,
+            start: now,
+            lastSeen: now,
         };
-        this.runtimeDirty = true;
-
-        const ruleDay = this.store.ruleDay(this.today, want.rule);
-        ruleDay.sessions += 1;
-        ruleDay.sessionsByHour[hourOf(now)] += 1;
-        this.store.mark(this.today);
     }
 
-    private stopTracking(ruleId: string, at: number): void {
-        const tracking = this.runtime.tracking[ruleId];
-        if (!tracking) return;
-
-        this.flushTracking(ruleId, at);
-        const ruleDay = this.store.existingRuleDay(this.today, ruleId);
-        if (ruleDay) {
-            const sessionSeconds = Math.max(0, (at - tracking.sessionStartedAt) / 1_000);
-            ruleDay.longestSessionSeconds = Math.max(ruleDay.longestSessionSeconds, sessionSeconds);
-            this.store.mark(this.today);
-        }
-
-        delete this.runtime.tracking[ruleId];
-        this.runtimeDirty = true;
+    private closeSession(open: OpenSession, at: number): void {
+        const closed = closeOpen(open, at);
+        if (closed) this.store.record(closed, this.config.settings.resetTime);
     }
 
     private flushAll(now: number): void {
-        for (const ruleId of Object.keys(this.runtime.tracking)) {
-            this.flushTracking(ruleId, now);
+        for (const open of this.runtime.open) {
+            open.lastSeen = now;
         }
+        this.runtimeDirty = true;
         // Keep the exemption allowance current for the UI and for a restart;
         // the tab keeps charging from the new anchor.
         this.flushExemption(now, true);
-    }
-
-    /** Move in-flight time into the day and re-anchor `startedAt` at `at`. */
-    private flushTracking(ruleId: string, at: number): void {
-        const tracking = this.runtime.tracking[ruleId];
-        if (!tracking) return;
-
-        const elapsed = Math.max(0, (at - tracking.startedAt) / 1_000);
-        tracking.startedAt = at;
-        this.runtimeDirty = true;
-        this.store.addSeconds(this.today, ruleId, tracking.site, elapsed, at);
     }
 
     /** Step 4 (blocks): count new block starts and redirect blocked tabs. */
@@ -606,10 +546,7 @@ export class Engine {
 
             const rule = this.ruleById(status.ruleId);
             if (!rule) continue;
-            const ruleDay = this.store.ruleDay(this.today, rule);
-            ruleDay.blocks += 1;
-            if (ruleDay.firstBlockedAt === null) ruleDay.firstBlockedAt = now;
-            this.store.mark(this.today);
+            this.store.ruleDay(this.today, rule).blocks += 1;
             changed = true;
         }
 
@@ -630,19 +567,15 @@ export class Engine {
     }
 
     private applyNotifications(ev: Evaluation): void {
-        for (const due of dueNotifications(this.config, this.store.values(), ev)) {
+        for (const due of dueNotifications(this.config, this.store.days(), ev)) {
             void this.effects.notify(notificationId(due.ruleId, due.keys), due.title, due.message);
 
             const rule = this.ruleById(due.ruleId);
             if (!rule) continue;
             const ruleDay = this.store.ruleDay(this.today, rule);
-            let changed = false;
             for (const key of due.keys) {
-                if (ruleDay.notified.includes(key)) continue;
-                ruleDay.notified.push(key);
-                changed = true;
+                if (!ruleDay.notified.includes(key)) ruleDay.notified.push(key);
             }
-            if (changed) this.store.mark(this.today);
         }
     }
 
@@ -655,9 +588,19 @@ export class Engine {
         if (!exemption) return false;
 
         const tab = this.tracker.tab(exemption.tabId);
-        const status = this.evaluate(now).rules[exemption.ruleId];
-        let end = !tab || !status || status.block !== null || status.grace !== null;
+        let end = !tab;
         if (tab && withoutFragment(tab.url) !== exemption.url) end = true;
+
+        if (!end) {
+            const ev = this.evaluate(now);
+            for (const { rule } of rulesForUrl(exemption.url, this.config.rules)) {
+                const status = ev.rules[rule.id];
+                if (status?.block || status?.grace) {
+                    end = true;
+                    break;
+                }
+            }
+        }
 
         let changed = false;
         if (!end && exemption.startsAt <= now) {
@@ -689,7 +632,7 @@ export class Engine {
     private flushExemption(now: number, keepCounting = false): void {
         const exemption = this.runtime.exemption;
         if (!exemption || exemption.countingSince === null) return;
-        const day = this.store.day(this.today);
+        const day = this.store.todayDay();
         const seconds = Math.max(0, (now - exemption.countingSince) / 1_000);
         // Never record more than the allowance: the excess belongs to a block,
         // not to exhausted exemption time.
@@ -711,56 +654,40 @@ export class Engine {
         const next = dayFor(now, this.config.settings.resetTime);
         if (next === this.today) return;
 
-        const oldDate = this.today;
-        const oldDayEnd = dayStartMs(addDays(oldDate, 1), this.config.settings.resetTime);
+        const oldDayEnd = dayStartMs(addDays(this.today, 1), this.config.settings.resetTime);
         const cut = Math.min(now, oldDayEnd);
+        const previous = this.runtime.open;
 
-        for (const [ruleId, tracking] of Object.entries(this.runtime.tracking)) {
-            const elapsed = Math.max(0, (cut - tracking.startedAt) / 1_000);
-            this.store.addSeconds(oldDate, ruleId, tracking.site, elapsed, cut);
-            const ruleDay = this.store.existingRuleDay(oldDate, ruleId);
-            if (!ruleDay) continue;
-            ruleDay.longestSessionSeconds = Math.max(
-                ruleDay.longestSessionSeconds,
-                Math.max(0, (cut - tracking.sessionStartedAt) / 1_000),
-            );
-            this.store.mark(oldDate);
-        }
+        for (const open of previous) this.closeSession(open, cut);
         this.flushExemption(cut);
         this.runtime.exemption = null;
-        this.runtime.grace = {};
+        this.runtime.grace = [];
+        this.runtime.open = [];
         this.runtimeDirty = true;
 
         this.today = next;
-        // The save must land before reloading, or the old day's flushed time
-        // would be replaced by its stale stored copy.
-        await this.store.persist();
-        await this.store.loadWeek(next, this.config.settings.weekStartDay);
+        this.store.rollover(next);
 
-        // Restart the sessions on the new day at the reset boundary. Stale
-        // sessions (browser restart, machine sleep) were already dropped on
-        // load, so any tracking left here was live across the boundary.
-        for (const ruleId of Object.keys(this.runtime.tracking)) {
-            const tracking = this.runtime.tracking[ruleId];
-            const rule = this.ruleById(ruleId);
-            if (!tracking) continue;
-            if (!rule) {
-                delete this.runtime.tracking[ruleId];
-                continue;
-            }
-            const start = Math.max(cut, tracking.startedAt);
-            tracking.startedAt = start;
-            tracking.sessionStartedAt = start;
-            const ruleDay = this.store.ruleDay(next, rule);
-            ruleDay.sessions += 1;
-            ruleDay.sessionsByHour[hourOf(start)] += 1;
-            this.store.mark(next);
+        // Reopen every session that was live at the boundary, starting exactly
+        // at it, and snapshot the new day's limits. The reconcile that follows
+        // closes the ones the tabs no longer want at `now`, so the time between
+        // the reset and this event still counts.
+        const reopened: OpenSession[] = [];
+        for (const open of previous) {
+            reopened.push({
+                ruleId: open.ruleId,
+                site: open.site,
+                reason: open.reason,
+                start: cut,
+                lastSeen: cut,
+            });
+            const rule = this.ruleById(open.ruleId);
+            if (rule) this.store.ruleDay(next, rule);
         }
-        this.runtimeDirty = true;
+        this.runtime.open = reopened;
         this.blockedRules = new Set();
 
         await this.store.persist();
-        await this.store.prune();
     }
 
     // ---------------------------------------------------------------------
@@ -785,11 +712,10 @@ export class Engine {
 
     /** A visit is a move into a rule the tab was not in before. */
     private countVisits(beforeUrl: string, afterUrl: string): void {
-        const before = new Set(matchingRules(beforeUrl, this.config.rules).map((r) => r.id));
+        const before = new Set(matchingRules(beforeUrl, this.config.rules).map((rule) => rule.id));
         for (const rule of matchingRules(afterUrl, this.config.rules)) {
             if (before.has(rule.id)) continue;
             this.store.ruleDay(this.today, rule).visits += 1;
-            this.store.mark(this.today);
         }
     }
 
@@ -898,20 +824,20 @@ export class Engine {
         const tab = this.tracker.tab(tabId);
         if (!tab) return { ok: false, reason: 'not-tracked-site' };
         const url = withoutFragment(tab.url);
-        const match = ruleForUrl(url, this.config.rules);
-        if (!match) return { ok: false, reason: 'not-tracked-site' };
+        const matches = rulesForUrl(url, this.config.rules);
+        if (matches.length === 0) return { ok: false, reason: 'not-tracked-site' };
 
         const ev = this.evaluate(now);
-        const status = ev.rules[match.rule.id];
-        if (!status) return { ok: false, reason: 'not-tracked-site' };
-        if (status.block) return { ok: false, reason: 'blocked' };
-        if (status.grace) return { ok: false, reason: 'in-grace' };
+        for (const { rule } of matches) {
+            const status = ev.rules[rule.id];
+            if (status?.block) return { ok: false, reason: 'blocked' };
+            if (status?.grace) return { ok: false, reason: 'in-grace' };
+        }
         if (ev.exemptLeftSeconds <= 0) return { ok: false, reason: 'no-allowance' };
 
         this.runtime.exemption = {
             tabId,
             url,
-            ruleId: match.rule.id,
             startsAt: now + this.config.settings.exemption.delaySeconds * 1_000,
             countingSince: null,
         };
@@ -937,37 +863,40 @@ export class Engine {
         if (!parsed.ok) return { ok: false, error: parsed.error };
         const backup = parsed.backup;
 
-        // Flush and stop every session before replacing state, so nothing can
-        // write into the old days after the import.
-        for (const ruleId of Object.keys(this.runtime.tracking)) {
-            this.stopTracking(ruleId, now);
-        }
+        // Close every session before replacing state, so nothing can write
+        // into the old days after the import.
+        for (const open of this.runtime.open) this.closeSession(open, now);
         // Exempt time counted since the last flush is charged too, or the
         // import would hand that allowance back.
         this.flushExemption(now);
         await this.persist();
 
         // A focus session survives an import: a backup must not be a way out.
-        this.runtime = { tracking: {}, exemption: null, grace: {}, focus: this.runtime.focus };
+        this.runtime = { open: [], exemption: null, grace: [], focus: this.runtime.focus };
         this.runtimeDirty = true;
 
-        this.config = backup.config;
+        this.config = { rules: backup.rules, settings: backup.settings };
         await saveConfig(this.config);
+        this.today = dayFor(now, this.config.settings.resetTime);
 
         if (includeDays) {
-            const existing = await loadDays();
-            await removeDays(existing.map((day) => day.date));
-            if (backup.days) await saveDays(backup.days);
+            const dayHistory = backup.history ?? [];
+            const todayDay =
+                dayHistory.find((day) => day.date === this.today) ?? emptyDay(this.today);
+            const earlier = dayHistory
+                .filter((day) => day.date < this.today)
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .slice(-MAX_HISTORY_DAYS);
+            this.store.replace(todayDay, earlier);
+            await this.store.persist();
+        } else {
+            this.today = await this.store.load(this.today);
         }
 
-        this.today = dayFor(now, this.config.settings.resetTime);
-        await this.store.loadWeek(this.today, this.config.settings.weekStartDay);
         this.blockedRules = this.blockedRuleIds(now);
-
         await this.reconcile(now);
-        // A backup may hold more days than are kept.
-        if (includeDays) await this.store.prune();
-        const days = includeDays ? (backup.days?.length ?? 0) : (await loadDays()).length;
+
+        const days = includeDays ? (backup.history?.length ?? 0) : this.store.days().length;
         return { ok: true, rules: this.config.rules.length, days };
     }
 }

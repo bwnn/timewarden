@@ -5,6 +5,7 @@
  */
 
 import {
+    MAX_BLOCKED_HOURS,
     MAX_DAILY_LIMIT_SECONDS,
     MAX_EXEMPTION_ALLOWANCE_SECONDS,
     MAX_EXEMPTION_DELAY_SECONDS,
@@ -12,7 +13,6 @@ import {
     MAX_NAME_LENGTH,
     MAX_PATTERNS,
     MAX_PERCENT,
-    MAX_SCHEDULES,
     MAX_THRESHOLDS,
     MAX_TIME_LEFT_SECONDS,
     MAX_WEEKLY_LIMIT_SECONDS,
@@ -22,7 +22,7 @@ import {
     MIN_WEEKLY_LIMIT_SECONDS,
 } from './defaults';
 import type {
-    BlockSchedule,
+    BlockedHours,
     Config,
     Rule,
     RuleNotifications,
@@ -96,11 +96,8 @@ const THRESHOLD_KINDS = new Set<ThresholdKind>(['percentUsed', 'timeLeft']);
 function validateThreshold(value: unknown, path: string, errors: FieldError[]): Threshold {
     if (!isRecord(value)) {
         collect(errors, path, 'Threshold must be an object.');
-        return { id: '', enabled: false, kind: 'timeLeft', value: MIN_TIME_LEFT_SECONDS };
+        return { enabled: false, kind: 'timeLeft', value: MIN_TIME_LEFT_SECONDS };
     }
-
-    const id = readString(value.id, pathOf(path, 'id'), errors);
-    if (!id.trim()) collect(errors, pathOf(path, 'id'), 'Threshold id is required.');
 
     const enabled = readBoolean(value.enabled, pathOf(path, 'enabled'), errors);
 
@@ -124,7 +121,7 @@ function validateThreshold(value: unknown, path: string, errors: FieldError[]): 
                   errors,
               );
 
-    return { id, enabled, kind, value: thresholdValue };
+    return { enabled, kind, value: thresholdValue };
 }
 
 function validateThresholdList(
@@ -141,7 +138,22 @@ function validateThresholdList(
         collect(errors, path, `At most ${MAX_THRESHOLDS} thresholds are allowed.`);
     }
     const items: unknown[] = value;
-    return items.map((item, index) => validateThreshold(item, pathOf(path, index), errors));
+    const thresholds = items.map((item, index) =>
+        validateThreshold(item, pathOf(path, index), errors),
+    );
+
+    // Identity is kind + value, so the same threshold twice is a mistake.
+    const seen = new Set<string>();
+    for (const [index, threshold] of thresholds.entries()) {
+        const key = `${threshold.kind}:${threshold.value}`;
+        if (seen.has(key)) {
+            collect(errors, pathOf(path, index), 'This threshold is already in the list.');
+        } else {
+            seen.add(key);
+        }
+    }
+
+    return thresholds;
 }
 
 function validateRuleNotifications(
@@ -161,14 +173,11 @@ function validateRuleNotifications(
     return notifications;
 }
 
-function validateSchedule(value: unknown, path: string, errors: FieldError[]): BlockSchedule {
+function validateBlockedHours(value: unknown, path: string, errors: FieldError[]): BlockedHours {
     if (!isRecord(value)) {
-        collect(errors, path, 'Schedule must be an object.');
-        return { id: '', days: [], start: '', end: '' };
+        collect(errors, path, 'Blocked hours must be an object.');
+        return { days: [], start: '', end: '' };
     }
-
-    const id = readString(value.id, pathOf(path, 'id'), errors);
-    if (!id.trim()) collect(errors, pathOf(path, 'id'), 'Schedule id is required.');
 
     const days: Weekday[] = [];
     if (!Array.isArray(value.days) || value.days.length === 0) {
@@ -195,19 +204,23 @@ function validateSchedule(value: unknown, path: string, errors: FieldError[]): B
         collect(errors, pathOf(path, 'end'), 'Start and end must differ.');
     }
 
-    return { id, days, start, end };
+    return { days, start, end };
 }
 
-function validateSchedules(value: unknown, path: string, errors: FieldError[]): BlockSchedule[] {
+function validateBlockedHoursList(
+    value: unknown,
+    path: string,
+    errors: FieldError[],
+): BlockedHours[] {
     if (!Array.isArray(value)) {
-        collect(errors, path, 'Must be a list of schedules.');
+        collect(errors, path, 'Must be a list of blocked-hour windows.');
         return [];
     }
-    if (value.length > MAX_SCHEDULES) {
-        collect(errors, path, `At most ${MAX_SCHEDULES} schedules are allowed.`);
+    if (value.length > MAX_BLOCKED_HOURS) {
+        collect(errors, path, `At most ${MAX_BLOCKED_HOURS} blocked-hour windows are allowed.`);
     }
     const items: unknown[] = value;
-    return items.map((item, index) => validateSchedule(item, pathOf(path, index), errors));
+    return items.map((item, index) => validateBlockedHours(item, pathOf(path, index), errors));
 }
 
 function validatePatterns(
@@ -296,13 +309,8 @@ export function validateRule(input: unknown, otherRules: readonly Rule[]): Resul
         );
     }
 
-    const schedules = validateSchedules(input.schedules, 'schedules', errors);
+    const blockedHours = validateBlockedHoursList(input.blockedHours, 'blockedHours', errors);
     const notifications = validateRuleNotifications(input.notifications, 'notifications', errors);
-
-    const createdAt = readString(input.createdAt, 'createdAt', errors);
-    if (!createdAt || !Number.isFinite(Date.parse(createdAt))) {
-        collect(errors, 'createdAt', 'Created date must be an ISO timestamp.');
-    }
 
     if (errors.length > 0) return invalid(errors);
 
@@ -315,9 +323,8 @@ export function validateRule(input: unknown, otherRules: readonly Rule[]): Resul
             enabled,
             dailyLimitSeconds,
             weeklyLimitSeconds,
-            schedules,
+            blockedHours,
             notifications,
-            createdAt,
         },
     };
 }

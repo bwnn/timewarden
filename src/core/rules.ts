@@ -18,9 +18,9 @@
  *   3. the longer host;
  *   4. lexical order (deterministic tie-break).
  *
- * All patterns of a rule share that rule's budget, so lookups return rules,
- * not patterns; callers that need the matched pattern (visits, `bySite`) get
- * it from `ruleForUrl`.
+ * Time on a URL counts toward every enabled rule whose patterns match it.
+ * Specificity only picks which of a rule's own patterns is recorded as the
+ * `site`, and orders the matching rules.
  */
 
 import type { Rule } from './model';
@@ -271,16 +271,27 @@ export function ruleForUrl(
 }
 
 /**
+ * Every enabled rule matching the URL once, with its most specific matching
+ * pattern, ordered most specific first.
+ */
+export function rulesForUrl(
+    url: string,
+    rules: readonly Rule[],
+): Array<{ rule: Rule; pattern: string }> {
+    const seen = new Set<string>();
+    const result: Array<{ rule: Rule; pattern: string }> = [];
+    for (const match of collectMatches(url, rules)) {
+        if (seen.has(match.rule.id)) continue;
+        seen.add(match.rule.id);
+        result.push({ rule: match.rule, pattern: match.pattern });
+    }
+    return result;
+}
+
+/**
  * Enabled rules with any matching pattern, most specific first and without
  * duplicates (a rule matches at most once).
  */
 export function matchingRules(url: string, rules: readonly Rule[]): Rule[] {
-    const seen = new Set<string>();
-    const result: Rule[] = [];
-    for (const match of collectMatches(url, rules)) {
-        if (seen.has(match.rule.id)) continue;
-        seen.add(match.rule.id);
-        result.push(match.rule);
-    }
-    return result;
+    return rulesForUrl(url, rules).map((match) => match.rule);
 }

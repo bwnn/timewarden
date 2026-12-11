@@ -3,7 +3,8 @@
  *
  * Two independent lists (daily and weekly) live in settings, each rule may
  * override either list, and every threshold fires at most once per day / week.
- * Fired keys are stored on the day's `RuleDay.notified`.
+ * Fired keys are stored on the day's `RuleDay.notified` and are built from the
+ * threshold's kind and value: "daily:percentUsed:80".
  */
 
 import type { Evaluation, RuleStatus } from './evaluate';
@@ -17,6 +18,11 @@ export interface DueNotification {
     keys: string[];
     title: string;
     message: string;
+}
+
+/** The fired-notification key for one threshold in one period. */
+export function thresholdKey(period: 'daily' | 'weekly', threshold: Threshold): string {
+    return `${period}:${threshold.kind}:${threshold.value}`;
 }
 
 /** Enabled thresholds for one list; a per-rule list overrides the defaults. */
@@ -60,7 +66,7 @@ function firedKeysFor(
     const week = new Set(ev.weekDates);
     for (const day of days) {
         if (!week.has(day.date)) continue;
-        const ruleDay = day.rules[ruleId];
+        const ruleDay = day.rules.find((candidate) => candidate.ruleId === ruleId);
         if (!ruleDay) continue;
         for (const key of ruleDay.notified) {
             if (day.date !== ev.today && key.startsWith('daily:')) continue;
@@ -112,13 +118,13 @@ export function dueNotifications(
         let weeklyDue = false;
 
         for (const threshold of thresholds.daily) {
-            const key = `daily:${threshold.id}`;
+            const key = thresholdKey('daily', threshold);
             if (fired.has(key) || !firesDaily(threshold, status)) continue;
             keys.push(key);
             dailyDue = true;
         }
         for (const threshold of thresholds.weekly) {
-            const key = `weekly:${threshold.id}`;
+            const key = thresholdKey('weekly', threshold);
             if (fired.has(key) || !firesWeekly(threshold, status)) continue;
             keys.push(key);
             weeklyDue = true;
@@ -156,7 +162,7 @@ export function nextThresholdAt(
     };
 
     for (const threshold of thresholds.daily) {
-        if (firedKeys.has(`daily:${threshold.id}`)) continue;
+        if (firedKeys.has(thresholdKey('daily', threshold))) continue;
         if (threshold.kind === 'percentUsed') {
             const target = (status.todayBudgetSeconds * threshold.value) / 100;
             const delta = target - status.usedTodaySeconds;
@@ -170,7 +176,7 @@ export function nextThresholdAt(
     if (status.weeklyLimitSeconds !== null) {
         const limit = status.weeklyLimitSeconds;
         for (const threshold of thresholds.weekly) {
-            if (firedKeys.has(`weekly:${threshold.id}`)) continue;
+            if (firedKeys.has(thresholdKey('weekly', threshold))) continue;
             if (threshold.kind === 'percentUsed') {
                 const target = (limit * threshold.value) / 100;
                 const delta = target - status.usedWeekSeconds;
