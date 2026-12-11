@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { at } from '../test/factories';
+import { formatBadge, formatDate, formatDuration, formatTime } from './format';
+
+describe('formatDuration', () => {
+    it('formats the short style', () => {
+        expect(formatDuration(3_905, 'short')).toBe('1h 5m');
+        expect(formatDuration(3_600, 'short')).toBe('1h');
+        expect(formatDuration(2_700, 'short')).toBe('45m');
+        expect(formatDuration(30, 'short')).toBe('30s');
+        expect(formatDuration(0, 'short')).toBe('0s');
+    });
+
+    it('formats the long style', () => {
+        expect(formatDuration(5_400, 'long')).toBe('1 h 30 min');
+        expect(formatDuration(3_600, 'long')).toBe('1 h');
+        expect(formatDuration(2_700, 'long')).toBe('45 min');
+        expect(formatDuration(30, 'long')).toBe('30 s');
+    });
+
+    it('formats the clock style', () => {
+        expect(formatDuration(3_909, 'clock')).toBe('1:05:09');
+        expect(formatDuration(309, 'clock')).toBe('5:09');
+        expect(formatDuration(0, 'clock')).toBe('0:00');
+    });
+
+    it('floors and clamps invalid or negative input', () => {
+        expect(formatDuration(119.9, 'short')).toBe('1m');
+        expect(formatDuration(-5, 'short')).toBe('0s');
+        expect(formatDuration(Number.NaN, 'short')).toBe('0s');
+    });
+});
+
+describe('formatBadge', () => {
+    it('stays within four characters', () => {
+        expect(formatBadge(3_600)).toBe('1h');
+        expect(formatBadge(7_200)).toBe('2h');
+        expect(formatBadge(2_700)).toBe('45m');
+        expect(formatBadge(30)).toBe('30s');
+        expect(formatBadge(0)).toBe('0s');
+        for (const seconds of [0, 30, 59, 60, 3_599, 3_600, 86_399]) {
+            expect(formatBadge(seconds).length).toBeLessThanOrEqual(4);
+        }
+    });
+});
+
+describe('formatTime', () => {
+    it('formats local wall-clock HH:MM', () => {
+        expect(formatTime(at(2026, 1, 5, 4, 5))).toBe('04:05');
+        expect(formatTime(new Date(at(2026, 11, 1, 2, 30)))).toBe('02:30');
+    });
+});
+
+describe('formatDate', () => {
+    it('formats calendar dates for dashboard labels', () => {
+        expect(formatDate('2026-01-05')).toBe('Mon, Jan 5');
+        expect(formatDate('2026-11-01')).toBe('Sun, Nov 1');
+    });
+
+    it('returns malformed input untouched', () => {
+        expect(formatDate('not a date')).toBe('not a date');
+    });
+});
