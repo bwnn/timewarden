@@ -193,52 +193,64 @@ onDestroy(clearHold);
             </div>
         </div>
     {:else}
-        <fieldset class="flex items-center gap-2">
-            <legend class="sr-only">Start focus mode</legend>
-            <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy}
-                label="Start focus mode for 25 minutes"
-                onclick={() => start(25)}
-            >
-                25 min
-            </Button>
-            <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy}
-                label="Start focus mode for 50 minutes"
-                onclick={() => start(50)}
-            >
-                50 min
-            </Button>
+        <p class="text-xs text-[var(--text-muted)]">Blocks every rule until the session ends.</p>
 
-            <form
-                class="flex min-w-0 flex-1 items-center gap-2"
-                onsubmit={(event) => {
-                    event.preventDefault();
-                    startCustom();
-                }}
+        <fieldset class="mt-3">
+            <legend class="mb-1.5 text-[13px] font-medium text-[var(--text)]">Quick start</legend>
+            <div class="grid grid-cols-2 gap-2">
+                <Button
+                    variant="secondary"
+                    icon="target"
+                    disabled={busy}
+                    label="Start focus mode for 25 minutes"
+                    onclick={() => start(25)}
+                >
+                    25 min
+                </Button>
+                <Button
+                    variant="secondary"
+                    icon="target"
+                    disabled={busy}
+                    label="Start focus mode for 50 minutes"
+                    onclick={() => start(50)}
+                >
+                    50 min
+                </Button>
+            </div>
+        </fieldset>
+
+        <form
+            class="mt-4"
+            onsubmit={(event) => {
+                event.preventDefault();
+                startCustom();
+            }}
+        >
+            <label
+                for="focus-custom-minutes"
+                class="mb-1.5 block text-[13px] font-medium text-[var(--text)]"
             >
+                Custom length
+            </label>
+            <div class="flex items-center gap-2">
                 <Input
                     id="focus-custom-minutes"
                     type="number"
-                    size="sm"
                     suffix="min"
                     min={MIN_FOCUS_MINUTES}
                     max={MAX_FOCUS_MINUTES}
                     step={1}
                     bind:value={customMinutes}
                     disabled={busy}
-                    label="Custom focus length in minutes ({MIN_FOCUS_MINUTES}–{MAX_FOCUS_MINUTES})"
+                    describedBy="focus-custom-hint"
                     class="min-w-0 flex-1"
                 />
-                <Button type="submit" size="sm" disabled={busy}>Start</Button>
-            </form>
-        </fieldset>
-
-        <p class="mt-2 text-xs text-[var(--text-muted)]">Focus blocks every rule until it ends.</p>
+                <Button type="submit" disabled={busy}>Start</Button>
+            </div>
+            <p id="focus-custom-hint" class="mt-1.5 text-xs text-[var(--text-muted)]">
+                Between {MIN_FOCUS_MINUTES} and {MAX_FOCUS_MINUTES} minutes.
+            </p>
+        </form>
     {/if}
 
     {#if errorMessage}

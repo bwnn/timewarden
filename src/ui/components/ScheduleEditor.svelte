@@ -59,11 +59,28 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
 
 <div class="space-y-2">
     {#each schedules as schedule, index (schedule.id)}
-        <fieldset class="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3">
+        <fieldset
+            class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 pt-2 pb-4"
+        >
             <legend class="sr-only">Window {index + 1}</legend>
 
-            <div class="flex flex-wrap items-center gap-3">
-                <div class="flex gap-1">
+            <div class="flex items-center justify-between gap-3">
+                <p class="text-[13px] font-medium text-[var(--text)]" aria-hidden="true">
+                    Window {index + 1}
+                </p>
+                <Button
+                    variant="danger-ghost"
+                    size="sm"
+                    iconOnly
+                    icon="trash"
+                    label="Remove window {index + 1}"
+                    onclick={() => remove(index)}
+                />
+            </div>
+
+            <div class="mt-2 grid items-center gap-x-4 gap-y-3 sm:grid-cols-[3.5rem_minmax(0,1fr)]">
+                <span class="text-xs text-[var(--text-muted)]" aria-hidden="true">Days</span>
+                <div class="flex flex-wrap gap-1">
                     {#each WEEKDAYS as weekday (weekday.value)}
                         <label>
                             <input
@@ -79,8 +96,9 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
                     {/each}
                 </div>
 
+                <span class="text-xs text-[var(--text-muted)]" aria-hidden="true">Hours</span>
                 <div class="flex items-center gap-2">
-                    <div class="w-32">
+                    <div class="w-36">
                         <TimeInput
                             size="sm"
                             label="Window {index + 1} start"
@@ -88,24 +106,13 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
                         />
                     </div>
                     <span class="text-xs text-[var(--text-muted)]">to</span>
-                    <div class="w-32">
+                    <div class="w-36">
                         <TimeInput
                             size="sm"
                             label="Window {index + 1} end"
                             bind:value={schedules[index].end}
                         />
                     </div>
-                </div>
-
-                <div class="ml-auto">
-                    <Button
-                        variant="danger-ghost"
-                        size="sm"
-                        iconOnly
-                        icon="trash"
-                        label="Remove window {index + 1}"
-                        onclick={() => remove(index)}
-                    />
                 </div>
             </div>
 
@@ -125,9 +132,11 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
         <p class="text-xs text-[var(--danger)]" role="alert">{listError}</p>
     {/if}
 
-    <p class="text-xs text-[var(--text-muted)]">
-        If the end is at or before the start, the window runs past midnight.
-    </p>
+    {#if schedules.length > 0}
+        <p class="text-xs text-[var(--text-muted)]">
+            If the end is at or before the start, the window runs past midnight.
+        </p>
+    {/if}
 
     <div class="mt-3 flex items-center justify-between gap-3">
         <Button

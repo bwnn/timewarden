@@ -16,6 +16,7 @@ import Input from '../../ui/components/Input.svelte';
 import PatternListEditor from '../../ui/components/PatternListEditor.svelte';
 import ScheduleEditor from '../../ui/components/ScheduleEditor.svelte';
 import SegmentedControl from '../../ui/components/SegmentedControl.svelte';
+import SettingRow from '../../ui/components/SettingRow.svelte';
 import ThresholdListEditor from '../../ui/components/ThresholdListEditor.svelte';
 import Toggle from '../../ui/components/Toggle.svelte';
 import { draftFromRule, errorAt, errorsByRow, type RuleDraft, ruleFromDraft } from '../draft';
@@ -107,10 +108,12 @@ function save(): void {
             <p class="mt-1 text-xs text-[var(--text-muted)]">
                 Changes take effect at the next reset; today keeps the limits it started with.
             </p>
-            <div class="mt-3 grid items-start gap-4 sm:grid-cols-2">
-                <Field
+            <div
+                class="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4"
+            >
+                <SettingRow
                     label="Daily limit"
-                    hint="At least one minute, at most 24 hours."
+                    description="Time allowed each day, from one minute to 24 hours."
                     error={errorAt(errors, 'dailyLimitSeconds')}
                 >
                     {#snippet children({ id, describedBy, invalid })}
@@ -124,26 +127,28 @@ function save(): void {
                             bind:seconds={draft.rule.dailyLimitSeconds}
                         />
                     {/snippet}
-                </Field>
+                </SettingRow>
 
-                <div class="flex flex-col gap-1.5">
-                    <!-- The toggle sits where the daily Field's label sits (13px, leading-none) so both columns' inputs line up. -->
-                    <div class="flex h-[13px] items-center gap-2">
-                        <Toggle hideLabel label="Weekly limit" bind:checked={draft.weeklyEnabled} />
-                        <span class="text-[13px] font-medium leading-none text-[var(--text)]"
-                            >Weekly limit</span
-                        >
-                    </div>
-                    {#if draft.weeklyEnabled}
-                        <Field
-                            hideLabel
-                            label="Weekly limit"
-                            hint="At least one minute, at most seven days."
-                            error={errorAt(errors, 'weeklyLimitSeconds')}
-                        >
-                            {#snippet children({ id, describedBy, invalid })}
+                <SettingRow
+                    label="Weekly limit"
+                    description="An optional total for the whole week, from one minute to seven days."
+                    labelFor={false}
+                    error={draft.weeklyEnabled ? errorAt(errors, 'weeklyLimitSeconds') : undefined}
+                >
+                    {#snippet children({ describedBy, invalid })}
+                        <div class="flex h-9 items-center gap-3">
+                            <Toggle
+                                hideLabel
+                                label="Weekly limit"
+                                bind:checked={draft.weeklyEnabled}
+                            />
+                            <span class="text-sm text-[var(--text-muted)]" aria-hidden="true">
+                                {draft.weeklyEnabled ? 'On' : 'Off'}
+                            </span>
+                        </div>
+                        {#if draft.weeklyEnabled}
+                            <div class="mt-2">
                                 <DurationInput
-                                    {id}
                                     {describedBy}
                                     {invalid}
                                     label="Weekly limit"
@@ -151,10 +156,10 @@ function save(): void {
                                     maxSeconds={MAX_WEEKLY_LIMIT_SECONDS}
                                     bind:seconds={draft.weeklySeconds}
                                 />
-                            {/snippet}
-                        </Field>
-                    {/if}
-                </div>
+                            </div>
+                        {/if}
+                    {/snippet}
+                </SettingRow>
             </div>
         </section>
 
@@ -178,20 +183,29 @@ function save(): void {
                 When to warn before a limit runs out.
             </p>
 
-            <div class="mt-3 space-y-4">
-                <div>
-                    <p class="text-[13px] font-medium text-[var(--text)]">Daily</p>
-                    <div class="mt-2">
-                        <SegmentedControl
-                            options={NOTIFICATION_MODES}
-                            value={draft.dailyMode}
-                            legend="Daily notifications"
-                            size="md"
-                            onchange={setDailyMode}
-                        />
-                    </div>
+            <div
+                class="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4"
+            >
+                <div class="py-4 first:pt-0 last:pb-0">
+                    <SettingRow
+                        label="Daily"
+                        description="Warnings before today’s limit runs out."
+                        labelFor={false}
+                    >
+                        {#snippet children({ labelId })}
+                            <SegmentedControl
+                                options={NOTIFICATION_MODES}
+                                value={draft.dailyMode}
+                                legend="Daily notifications"
+                                labelledBy={labelId}
+                                size="md"
+                                block
+                                onchange={setDailyMode}
+                            />
+                        {/snippet}
+                    </SettingRow>
                     {#if draft.dailyMode === 'custom'}
-                        <div class="mt-3">
+                        <div class="mt-4">
                             <ThresholdListEditor
                                 bind:thresholds={draft.dailyCustom}
                                 rowErrors={errorsByRow(errors, dailyPath, draft.dailyCustom.length)}
@@ -200,21 +214,27 @@ function save(): void {
                         </div>
                     {/if}
                 </div>
-
                 {#if draft.weeklyEnabled}
-                    <div>
-                        <p class="text-[13px] font-medium text-[var(--text)]">Weekly</p>
-                        <div class="mt-2">
-                            <SegmentedControl
-                                options={NOTIFICATION_MODES}
-                                value={draft.weeklyMode}
-                                legend="Weekly notifications"
-                                size="md"
-                                onchange={setWeeklyMode}
-                            />
-                        </div>
+                    <div class="py-4 first:pt-0 last:pb-0">
+                        <SettingRow
+                            label="Weekly"
+                            description="Warnings before this week’s limit runs out."
+                            labelFor={false}
+                        >
+                            {#snippet children({ labelId })}
+                                <SegmentedControl
+                                    options={NOTIFICATION_MODES}
+                                    value={draft.weeklyMode}
+                                    legend="Weekly notifications"
+                                    labelledBy={labelId}
+                                    size="md"
+                                    block
+                                    onchange={setWeeklyMode}
+                                />
+                            {/snippet}
+                        </SettingRow>
                         {#if draft.weeklyMode === 'custom'}
-                            <div class="mt-3">
+                            <div class="mt-4">
                                 <ThresholdListEditor
                                     bind:thresholds={draft.weeklyCustom}
                                     rowErrors={errorsByRow(
