@@ -4,7 +4,6 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
     resolve: {
         alias: {
-            $lib: resolve(import.meta.dirname, 'src/lib'),
             $core: resolve(import.meta.dirname, 'src/core'),
         },
     },

@@ -16,7 +16,6 @@ declare namespace browser {
             get(keys?: string | string[] | null): Promise<Record<string, unknown>>;
             set(items: Record<string, unknown>): Promise<void>;
             remove(keys: string | string[]): Promise<void>;
-            clear(): Promise<void>;
         }
         const local: StorageArea;
         /** Cleared when the browser restarts; survives event-page restarts. */
@@ -42,7 +41,6 @@ declare namespace browser {
 
         function sendMessage(message: unknown): Promise<unknown>;
         function getURL(path: string): string;
-        function getManifest(): { version: string };
         function openOptionsPage(): Promise<void>;
 
         const onMessage: {
@@ -61,17 +59,12 @@ declare namespace browser {
         const onStartup: {
             addListener(callback: () => void): void;
         };
-
-        const onSuspend: {
-            addListener(callback: () => void): void;
-        };
     }
 
     namespace tabs {
         interface Tab {
             id?: number;
             url?: string;
-            title?: string;
             active: boolean;
             audible?: boolean;
             windowId: number;
@@ -83,7 +76,6 @@ declare namespace browser {
         function get(tabId: number): Promise<Tab>;
         function getCurrent(): Promise<Tab>;
         function remove(tabIds: number | number[]): Promise<void>;
-        function sendMessage(tabId: number, message: unknown): Promise<unknown>;
 
         const onActivated: {
             addListener(callback: (activeInfo: { tabId: number; windowId: number }) => void): void;
@@ -114,7 +106,6 @@ declare namespace browser {
             type?: string;
         }
 
-        function getAll(getInfo?: Record<string, unknown>): Promise<Window[]>;
         function getLastFocused(): Promise<Window>;
 
         const onFocusChanged: {
@@ -134,9 +125,6 @@ declare namespace browser {
             alarmInfo: { delayInMinutes?: number; periodInMinutes?: number; when?: number },
         ): void;
         function clear(name: string): Promise<boolean>;
-        function clearAll(): Promise<boolean>;
-        function get(name: string): Promise<Alarm | undefined>;
-        function getAll(): Promise<Alarm[]>;
 
         const onAlarm: {
             addListener(callback: (alarm: Alarm) => void): void;
@@ -152,7 +140,6 @@ declare namespace browser {
         }
 
         function create(notificationId: string, options: CreateOptions): Promise<string>;
-        function clear(notificationId: string): Promise<boolean>;
 
         const onClicked: {
             addListener(callback: (notificationId: string) => void): void;

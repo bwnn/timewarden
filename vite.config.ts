@@ -45,7 +45,6 @@ export default defineConfig({
     ],
     resolve: {
         alias: {
-            $lib: resolve(__dirname, 'src/lib'),
             $core: resolve(__dirname, 'src/core'),
         },
     },
