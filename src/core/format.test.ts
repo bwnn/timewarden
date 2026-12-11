@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { at } from '../test/factories';
-import { formatBadge, formatCountdown, formatDate, formatDuration, formatTime } from './format';
+import {
+    formatAxisDuration,
+    formatBadge,
+    formatCountdown,
+    formatDate,
+    formatDuration,
+    formatShortDate,
+    formatTime,
+} from './format';
 
 describe('formatCountdown', () => {
     it('ticks as a clock under a day', () => {
@@ -45,6 +53,17 @@ describe('formatDuration', () => {
     });
 });
 
+describe('formatAxisDuration', () => {
+    it('keeps the seconds of a mixed duration for gridlines', () => {
+        expect(formatAxisDuration(30)).toBe('30s');
+        expect(formatAxisDuration(90)).toBe('1m 30s');
+        expect(formatAxisDuration(240)).toBe('4m');
+        expect(formatAxisDuration(5_400)).toBe('1h 30m');
+        expect(formatAxisDuration(3_600)).toBe('1h');
+        expect(formatAxisDuration(0)).toBe('0s');
+    });
+});
+
 describe('formatBadge', () => {
     it('stays within four characters', () => {
         expect(formatBadge(3_600)).toBe('1h');
@@ -73,5 +92,13 @@ describe('formatDate', () => {
 
     it('returns malformed input untouched', () => {
         expect(formatDate('not a date')).toBe('not a date');
+    });
+});
+
+describe('formatShortDate', () => {
+    it('formats a compact chart-axis label', () => {
+        expect(formatShortDate('2026-01-05')).toBe('Jan 5');
+        expect(formatShortDate('2026-11-01')).toBe('Nov 1');
+        expect(formatShortDate('not a date')).toBe('not a date');
     });
 });
