@@ -30,11 +30,11 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 - **Exempt this page** -- exempt the current tab after a short countdown, charged to a global daily allowance
 - **Grace period** -- a final warning window before hard-blocking a rule
 - **Blocking page** -- one "Time's Up" layout for limits, weekly budgets, blocked hours and focus, with today's stats
-- **Notifications** -- a master switch, default daily/weekly thresholds and per-rule overrides, using percentages or time left
+- **Notifications** -- a master switch, default daily/weekly thresholds and per-rule overrides, using percentages or time left; two identical thresholds in one list are rejected
 - **Toolbar badge** -- live remaining time, block state, focus countdown or exemption countdown
 - **Destructive action confirmation** -- disabling or deleting a rule with activity today requires typing its name
 - **Revert changes** -- undo unsaved edits in settings with a single click
-- **Backup and restore** -- export rules and settings with or without usage history, import with a validated preview (format version 2)
+- **Backup and restore** -- export rules and settings with or without usage history, import after a validated preview
 - **Dashboard** -- history for the last 7, 14 or 30 days: total and per-day averages, days within budget, a stacked daily chart with a table view, a sortable per-rule table with rule ids and expandable per-site breakdowns, an hour-of-day heatmap and exempt time
 - **Dark mode** -- light, dark, or system-preference with class-based toggling
 - **Keyboard accessibility** -- focus-visible styles, ARIA roles, reduced-motion support
@@ -59,17 +59,23 @@ fragments, other wildcards and IPv6 are not supported. IPv4 hosts and
 
 Two semantics rules apply:
 
-1. **Tracking** -- a tab's time counts toward exactly ONE rule: the most
-   specific matching enabled rule. Longer path prefixes win first, then an
-   exact host (or its `www` variant) over a wildcard, then the longer host,
-   then lexical order as a deterministic tie-break. A single-page site can move
-   between rules without a reload (for example `youtube.com` to
-   `youtube.com/shorts` via `pushState`).
+1. **Tracking** -- time on a URL counts toward EVERY enabled rule whose
+   patterns match it, and a visit counts for every matching rule. With a
+   `youtube.com` rule (one hour) and a
+   `youtube.com/shorts` rule (15 minutes), a minute on Shorts uses a minute of
+   both budgets, while a minute on `/watch` uses only the first. Each rule
+   records the most specific of its own matching patterns as the session's
+   site. Specificity -- longer path prefixes first, then an exact host (or its
+   `www` variant) over a wildcard, then the longer host, then lexical order as
+   a deterministic tie-break -- only picks that recorded pattern and orders the
+   rules. A single-page site can move between patterns without a reload (for
+   example `youtube.com` to `youtube.com/shorts` via `pushState`), which closes
+   one stretch and starts the next at the same instant.
 2. **Blocking** -- a URL is blocked if ANY matching enabled rule is blocked.
-   When `youtube.com` is blocked, `youtube.com/shorts` is blocked too; when
-   only `youtube.com/shorts` is blocked, `youtube.com/watch` stays allowed.
-   Grace periods work the same way: a URL in its own rule's grace period is
-   still blocked if another matching rule is blocked.
+   When the `youtube.com` rule is blocked, `youtube.com/shorts` is blocked too;
+   when only `youtube.com/shorts` is blocked, `youtube.com/watch` stays
+   allowed. Grace periods work the same way: a URL in its own rule's grace
+   period is still blocked if another matching rule is blocked.
 
 ### Settings
 
@@ -137,15 +143,17 @@ cancel an active focus session**.
 ### Exempt this page
 
 The popup can exempt the current page. Only one
-exemption exists at a time. It is offered only when the tab's rule is not
-blocked and not in grace, and it starts after a configurable countdown
-(10 seconds by default) during which time still counts.
+exemption exists at a time. It is offered only when at least one rule matches
+the tab's URL and none of those rules is blocked or in grace, and it starts
+after a configurable countdown (10 seconds by default) during which time still
+counts.
 
 While an exemption is active, that exact tab and URL (ignoring the `#fragment`)
-does not count toward any rule. Its counting time is charged to the global daily
-exemption allowance (15 minutes by default, configurable up to two hours). The
-exemption ends when the tab navigates, the tab closes, you press **End**, the
-allowance runs out, the rule becomes blocked, or the day resets.
+is exempt from every rule that matches it. Its counting time is charged to the
+global daily exemption allowance (15 minutes by default, configurable up to two
+hours). The exemption ends when the tab navigates, the tab closes, you press
+**End**, the allowance runs out, any rule matching its URL becomes blocked or
+enters grace, or the day resets.
 
 ### Weekly limits
 
@@ -165,6 +173,9 @@ limit never changes the day in progress.
 The dashboard is the history view; live detail for the page you are on stays in
 the popup. It reads the same storage as every other page and includes today's
 in-flight time. A range selector switches between the last 7, 14 and 30 days.
+Every number is derived from the stored session ranges and per-rule day entries:
+daily and per-site time, hour-of-day totals, session counts and longest
+sessions.
 
 - **Summary** -- total tracked time, the average per day (over every day in the
   range, including days without activity), days within budget ("6 of 7 days":
@@ -182,10 +193,10 @@ in-flight time. A range selector switches between the last 7, 14 and 30 days.
   average per day, sessions, longest session, visits, budget blocks and a meter
   for today's use against today's budget while the rule is enabled. The **id**
   column shows the first eight characters of the rule id, keeps the full id in a
-  tooltip and copies it to the clipboard: rule ids are the key in `day:*`
-  storage, the backup file and the blocked-page URL, so this is the debugging
-  handle. Expand a row for the per-site totals and their share of the rule's
-  time; click **Total** or **Name** to sort.
+  tooltip and copies it to the clipboard: rule ids key every session and
+  per-rule day entry in storage, the backup file and the blocked-page URL, so
+  this is the debugging handle. Expand a row for the per-site totals and their
+  share of the rule's time; click **Total** or **Name** to sort.
 - **Time of day** -- a 24-column heatmap of the range, summed over all rules or
   filtered to one rule, with a toggle between tracked time and session starts.
   Every column has a screen-reader label.
@@ -197,12 +208,16 @@ activity.
 
 ### Backup
 
-A backup is a JSON file with the shape
-`{ format: 'timewarden-backup', version: 2, exportedAt, config, days? }`.
-Exporting can include usage history. Importing shows a preview first (rule
-count, day count and export date) and, on confirmation, replaces the config and
-optionally every stored day. Older backup formats are rejected, and **data from
-the previous version of TimeWarden is not migrated or imported**.
+A backup is compact JSON with the shape
+`{ exportedAt, rules, settings, history? }`. There is no format or version
+marker: import validates the whole file and rejects anything that does not
+match. Exporting can include usage history; `history` holds the finished days
+and today, oldest first. Importing shows a preview first (rule count, day count
+and export date) and, on confirmation, replaces the config and, with "replace
+usage history" ticked, the stored days: the backup's day for today becomes
+`today`, earlier days become `history`, and anything outside the kept range is
+dropped. **Data from the previous version of TimeWarden is not migrated or
+imported.**
 
 ### Block priority and grace
 
@@ -216,8 +231,10 @@ When several reasons apply at once, the blocked page shows the strongest one:
 The page shows when the block lifts and a countdown to it: a ticking clock
 under a day ("2:05:09"), days and hours beyond that ("2d 22h").
 
-A grace period only shields the budget reasons, `limit` and `weekly`. Scheduled
-blocks and focus mode are never delayed by grace.
+A grace period only shields the budget reasons, `limit` and `weekly`. Blocked
+hours and focus mode are never delayed by grace. Grace starts at most once per
+rule per day, while the rule is being tracked, and never runs past the next
+daily reset.
 
 ## Tech Stack
 
@@ -305,21 +322,22 @@ timewarden/
     │   ├── model.ts           # All persisted and runtime types
     │   ├── defaults.ts        # Defaults, limits, new rule/threshold
     │   ├── periods.ts         # Day/week math in local time (DST-safe)
-    │   ├── rules.ts           # Site rule patterns and most-specific matching
+    │   ├── rules.ts           # Site rule patterns and every matching rule
     │   ├── schedule.ts        # Blocked-hours windows
     │   ├── focus.ts           # Focus session helpers and constants
     │   ├── evaluate.ts        # evaluate(): every rule's status
+    │   ├── sessions.ts        # Stretch helpers: seconds, runs, hour split
     │   ├── notify.ts          # Thresholds and notification text
     │   ├── validate.ts        # Config/rule/settings validation
     │   ├── format.ts          # Duration, time and date formatting
-    │   ├── backup.ts          # Backup v2 build/parse
+    │   ├── backup.ts          # Backup JSON build/parse
     │   ├── storage.ts         # Typed storage access + change subscription
     │   └── messages.ts        # The UI → background command union
     ├── background/            # MV3 event page
     │   ├── index.ts           # Listener registration only
     │   ├── engine.ts          # Serialized command queue + reconcile loop
     │   ├── tracker.ts         # Tabs/windows/idle model
-    │   ├── days.ts            # In-memory week + dirty-only writes
+    │   ├── days.ts            # In-memory today + history, dirty-only writes
     │   ├── badge.ts           # Toolbar badge state
     │   └── effects.ts         # Redirect/notify/badge/alarm wrappers
     ├── ui/                    # Shared UI layer
@@ -350,16 +368,22 @@ The background is an MV3 event page. `background/index.ts` registers every
 listener once and forwards events to `engine.ts`, which owns one serialized
 command queue and a single in-memory state. After every command it reconciles
 tracking, grace, blocks, notifications, exemption, badge and the next alarm.
-The background is the only writer of `runtime` and `day:*`; the settings page
-is the only UI writer of `config`. See [ARCHITECTURE.md](ARCHITECTURE.md) for
-the full design.
+The background is the only writer of `runtime`, `today` and `history`; the
+settings page is the only UI writer of `config`. See
+[ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 
-UI pages read `config`, `runtime` and `day:*` straight from storage through the
-shared `src/ui/store.svelte.ts`, run `evaluate()` themselves and re-render on
-storage changes. They never poll the background for data. The only messages
-they send are the commands in `src/core/messages.ts`: exemption, focus and
-backup import. A page that shows countdowns ticks its own clock once a second
-while visible.
+Storage has four keys: `config` (the rules and settings), `runtime` (open
+stretches, grace, focus and the exemption), `today` (the day in progress) and
+`history` (up to 34 finished days, oldest first). `today` changes on every visit
+and session end while `history` changes only at rollover or import, so a visit
+never rewrites or rebroadcasts the whole history.
+
+UI pages read `config`, `runtime`, `today` and `history` straight from storage
+through the shared `src/ui/store.svelte.ts`, run `evaluate()` themselves and
+re-render on storage changes. They never poll the background for data. The only
+messages they send are the commands in `src/core/messages.ts`: exemption, focus
+and backup import. A page that shows countdowns ticks its own clock once a
+second while visible.
 
 ## Releases
 
@@ -401,8 +425,8 @@ pnpm run bundle:firefox
 ## Known Limitations
 
 - **No migration** -- the storage layout and backup format were rebuilt. Data
-  written by the previous version of TimeWarden is not carried over, and old
-  backups are rejected; export a version 2 backup and import it instead
+  written by the previous version of TimeWarden is not carried over, and
+  backups in the old format are rejected
 - **Not published** -- the extension is not on any extension store; install via GitHub Releases or load from source
 
 ## License
