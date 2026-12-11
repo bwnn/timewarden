@@ -134,129 +134,134 @@ onDestroy(clearHold);
 </script>
 
 <section
-  class="px-4 py-3 border-b border-gray-200 dark:border-gray-700"
-  aria-labelledby="focus-heading"
+    class="px-4 py-3 border-b border-gray-200 dark:border-gray-700"
+    aria-labelledby="focus-heading"
 >
-  <div class="flex items-center justify-between mb-2">
-    <h2 id="focus-heading" class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-      Focus
-    </h2>
-    {#if focus.active}
-      <span class="text-[11px] font-medium text-violet-700 dark:text-violet-300">All sites blocked</span>
-    {/if}
-  </div>
-
-  {#if focus.active}
-    <div class="rounded-lg border border-violet-200 bg-violet-50 p-2.5 space-y-2 dark:border-violet-800 dark:bg-violet-950/40">
-      <p class="text-sm font-semibold text-violet-900 dark:text-violet-100">
-        Focus mode · ends {endsLabel}
-      </p>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          bind:this={endEarlyButton}
-          type="button"
-          class="px-2.5 py-1.5 text-xs font-medium rounded-md border border-violet-300 bg-white text-violet-800
-            hover:bg-violet-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-            disabled:opacity-50 disabled:cursor-not-allowed
-            dark:border-violet-700 dark:bg-gray-800 dark:text-violet-200 dark:hover:bg-gray-700 transition-colors"
-          disabled={busy || holding}
-          aria-label="End focus mode early (requires a {FOCUS_END_HOLD_SECONDS} second hold)"
-          onclick={beginHold}
+    <div class="flex items-center justify-between mb-2">
+        <h2
+            id="focus-heading"
+            class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400"
         >
-          End early
-        </button>
-        <button
-          type="button"
-          class="px-2.5 py-1.5 text-xs font-medium rounded-md bg-violet-600 text-white
-            hover:bg-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-            disabled:opacity-50 disabled:cursor-not-allowed dark:bg-violet-500 dark:hover:bg-violet-400 transition-colors"
-          disabled={busy || holding}
-          aria-label="Extend focus mode by {FOCUS_EXTEND_MINUTES} minutes"
-          onclick={extend}
-        >
-          Extend +{FOCUS_EXTEND_MINUTES}m
-        </button>
-      </div>
-
-      <div class="min-h-5 flex items-center justify-between gap-2" aria-live="polite" aria-atomic="true" role="status">
-        {#if holding}
-          <span class="text-xs font-medium text-violet-800 dark:text-violet-200">
-            Ending focus in {holdSeconds}s…
-          </span>
-          <button
-            bind:this={cancelHoldButton}
-            type="button"
-            class="px-2 py-1 text-xs font-medium rounded-md bg-white text-gray-700 border border-gray-300
-              hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-              dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600 transition-colors"
-            onclick={cancelHold}
-          >
-            Cancel
-          </button>
-        {:else}
-          <span class="text-[11px] text-violet-700/80 dark:text-violet-300/80">
-            Ending early needs a {FOCUS_END_HOLD_SECONDS}-second hold.
-          </span>
+            Focus
+        </h2>
+        {#if focus.active}
+            <span class="text-[11px] font-medium text-violet-700 dark:text-violet-300"
+                >All sites blocked</span
+            >
         {/if}
-      </div>
     </div>
-  {:else}
-    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Start focus mode for a preset duration">
-      {#each QUICK_MINUTES as minutes (minutes)}
-        <button
-          type="button"
-          class="px-3 py-1.5 text-xs font-semibold rounded-md bg-violet-100 text-violet-800
-            hover:bg-violet-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-            disabled:opacity-50 disabled:cursor-not-allowed
-            dark:bg-violet-900/40 dark:text-violet-200 dark:hover:bg-violet-900/60 transition-colors"
-          disabled={busy}
-          aria-label="Start focus mode for {minutes} minutes"
-          onclick={() => start(minutes)}
+
+    {#if focus.active}
+        <div
+            class="rounded-lg border border-violet-200 bg-violet-50 p-2.5 space-y-2 dark:border-violet-800 dark:bg-violet-950/40"
         >
-          {minutes}m
-        </button>
-      {/each}
-    </div>
+            <p class="text-sm font-semibold text-violet-900 dark:text-violet-100">
+                Focus mode · ends {endsLabel}
+            </p>
 
-    <form
-      class="mt-2 flex items-end gap-2"
-      onsubmit={(event) => {
-        event.preventDefault();
-        startCustom();
-      }}
-    >
-      <div class="flex-1">
-        <label for="focus-custom-minutes" class="block text-[11px] font-medium text-gray-600 dark:text-gray-400">
-          Custom minutes ({MIN_FOCUS_MINUTES}–{MAX_FOCUS_MINUTES})
-        </label>
-        <input
-          id="focus-custom-minutes"
-          type="number"
-          min={MIN_FOCUS_MINUTES}
-          max={MAX_FOCUS_MINUTES}
-          step="1"
-          bind:value={customMinutes}
-          disabled={busy}
-          class="mt-1 w-full rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-            disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
-        />
-      </div>
-      <button
-        type="submit"
-        class="px-3 py-1.5 text-xs font-semibold rounded-md bg-violet-600 text-white
-          hover:bg-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-          disabled:opacity-50 disabled:cursor-not-allowed dark:bg-violet-500 dark:hover:bg-violet-400 transition-colors"
-        disabled={busy}
-        aria-label="Start focus mode with the custom duration"
-      >
-        Start
-      </button>
-    </form>
-  {/if}
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    bind:this={endEarlyButton}
+                    type="button"
+                    class="px-2.5 py-1.5 text-xs font-medium rounded-md border border-violet-300 bg-white text-violet-800 hover:bg-violet-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-50 disabled:cursor-not-allowed dark:border-violet-700 dark:bg-gray-800 dark:text-violet-200 dark:hover:bg-gray-700 transition-colors"
+                    disabled={busy || holding}
+                    aria-label="End focus mode early (requires a {FOCUS_END_HOLD_SECONDS} second hold)"
+                    onclick={beginHold}
+                >
+                    End early
+                </button>
+                <button
+                    type="button"
+                    class="px-2.5 py-1.5 text-xs font-medium rounded-md bg-violet-600 text-white hover:bg-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-violet-500 dark:hover:bg-violet-400 transition-colors"
+                    disabled={busy || holding}
+                    aria-label="Extend focus mode by {FOCUS_EXTEND_MINUTES} minutes"
+                    onclick={extend}
+                >
+                    Extend +{FOCUS_EXTEND_MINUTES}m
+                </button>
+            </div>
 
-  {#if errorMessage}
-    <p class="mt-2 text-[11px] text-red-600 dark:text-red-400" role="alert">{errorMessage}</p>
-  {/if}
+            <div
+                class="min-h-5 flex items-center justify-between gap-2"
+                aria-live="polite"
+                aria-atomic="true"
+                role="status"
+            >
+                {#if holding}
+                    <span class="text-xs font-medium text-violet-800 dark:text-violet-200">
+                        Ending focus in {holdSeconds}s…
+                    </span>
+                    <button
+                        bind:this={cancelHoldButton}
+                        type="button"
+                        class="px-2 py-1 text-xs font-medium rounded-md bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600 transition-colors"
+                        onclick={cancelHold}
+                    >
+                        Cancel
+                    </button>
+                {:else}
+                    <span class="text-[11px] text-violet-700/80 dark:text-violet-300/80">
+                        Ending early needs a {FOCUS_END_HOLD_SECONDS}-second hold.
+                    </span>
+                {/if}
+            </div>
+        </div>
+    {:else}
+        <div
+            class="flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="Start focus mode for a preset duration"
+        >
+            {#each QUICK_MINUTES as minutes (minutes)}
+                <button
+                    type="button"
+                    class="px-3 py-1.5 text-xs font-semibold rounded-md bg-violet-100 text-violet-800 hover:bg-violet-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-violet-900/40 dark:text-violet-200 dark:hover:bg-violet-900/60 transition-colors"
+                    disabled={busy}
+                    aria-label="Start focus mode for {minutes} minutes"
+                    onclick={() => start(minutes)}
+                >
+                    {minutes}m
+                </button>
+            {/each}
+        </div>
+
+        <form
+            class="mt-2 flex items-end gap-2"
+            onsubmit={(event) => {
+                event.preventDefault();
+                startCustom();
+            }}
+        >
+            <div class="flex-1">
+                <label
+                    for="focus-custom-minutes"
+                    class="block text-[11px] font-medium text-gray-600 dark:text-gray-400"
+                >
+                    Custom minutes ({MIN_FOCUS_MINUTES}–{MAX_FOCUS_MINUTES})
+                </label>
+                <input
+                    id="focus-custom-minutes"
+                    type="number"
+                    min={MIN_FOCUS_MINUTES}
+                    max={MAX_FOCUS_MINUTES}
+                    step="1"
+                    bind:value={customMinutes}
+                    disabled={busy}
+                    class="mt-1 w-full rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+                >
+            </div>
+            <button
+                type="submit"
+                class="px-3 py-1.5 text-xs font-semibold rounded-md bg-violet-600 text-white hover:bg-violet-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-violet-500 dark:hover:bg-violet-400 transition-colors"
+                disabled={busy}
+                aria-label="Start focus mode with the custom duration"
+            >
+                Start
+            </button>
+        </form>
+    {/if}
+
+    {#if errorMessage}
+        <p class="mt-2 text-[11px] text-red-600 dark:text-red-400" role="alert">{errorMessage}</p>
+    {/if}
 </section>

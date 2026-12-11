@@ -127,134 +127,132 @@ async function handleConfirmImport() {
 </script>
 
 <section
-  class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm"
-  aria-label="Backup and restore"
+    class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm"
+    aria-label="Backup and restore"
 >
-  <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Backup &amp; Restore</h2>
-  </div>
-
-  <div class="p-6 space-y-6">
-    <!-- Export -->
-    <div class="flex items-start justify-between gap-4">
-      <div>
-        <p class="text-sm font-medium text-gray-700 dark:text-gray-300">Export your data</p>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-          Download a JSON file with your domains, settings and usage history.
-        </p>
-      </div>
-      <button
-        type="button"
-        onclick={handleExport}
-        disabled={exporting}
-        class="shrink-0 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md
-               hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500
-               disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {exporting ? 'Exporting...' : 'Export backup'}
-      </button>
+    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+        <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Backup &amp; Restore</h2>
     </div>
 
-    <hr class="border-gray-200 dark:border-gray-700" />
-
-    <!-- Import -->
-    <div class="space-y-3">
-      <div>
-        <label
-          for="backup-file-input"
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-        >
-          Restore from a backup
-        </label>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-          Choose a TimeWarden backup file. Nothing is changed until you confirm.
-        </p>
-      </div>
-
-      <input
-        id="backup-file-input"
-        bind:this={fileInput}
-        type="file"
-        accept=".json,application/json"
-        onchange={handleFileChange}
-        class="block w-full text-sm text-gray-700 dark:text-gray-300
-               file:me-3 file:px-3 file:py-1.5 file:text-sm file:font-medium
-               file:text-blue-600 dark:file:text-blue-400
-               file:bg-blue-50 dark:file:bg-blue-900/30 file:border-0 file:rounded-md
-               file:cursor-pointer hover:file:bg-blue-100 dark:hover:file:bg-blue-900/50
-               focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-md"
-      />
-
-      {#if selectedFileName && !summary && !errorMessage}
-        <p class="text-xs text-gray-500 dark:text-gray-400">Reading {selectedFileName}...</p>
-      {/if}
-
-      {#if summary && backup}
-        <div
-          class="rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 p-4"
-          role="group"
-          aria-label="Backup preview"
-        >
-          <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">
-            Backup preview{selectedFileName ? ` — ${selectedFileName}` : ''}
-          </p>
-          <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt class="text-gray-500 dark:text-gray-400">Domains</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{summary.domainCount}</dd>
-            <dt class="text-gray-500 dark:text-gray-400">History</dt>
-            <dd class="text-gray-900 dark:text-gray-100">
-              {summary.usageDays} day{summary.usageDays === 1 ? '' : 's'}
-            </dd>
-            <dt class="text-gray-500 dark:text-gray-400">Exported</dt>
-            <dd class="text-gray-900 dark:text-gray-100">{formatExportedAt(summary.exportedAt)}</dd>
-          </dl>
-
-          <div class="mt-4 flex items-start gap-2">
-            <input
-              id="backup-include-usage"
-              type="checkbox"
-              bind:checked={includeUsage}
-              class="mt-0.5 h-4 w-4 rounded border-gray-300 dark:border-gray-600 text-blue-600
-                     focus:ring-2 focus:ring-blue-500"
-            />
-            <label
-              for="backup-include-usage"
-              class="text-sm text-gray-700 dark:text-gray-300"
-            >
-              Also restore usage history (your current day is kept)
-            </label>
-          </div>
-
-          <div class="mt-4 flex justify-end">
+    <div class="p-6 space-y-6">
+        <!-- Export -->
+        <div class="flex items-start justify-between gap-4">
+            <div>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300">Export your data</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Download a JSON file with your domains, settings and usage history.
+                </p>
+            </div>
             <button
-              type="button"
-              onclick={handleRestoreClick}
-              disabled={importing}
-              class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md
-                     hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500
-                     disabled:opacity-50 disabled:cursor-not-allowed"
+                type="button"
+                onclick={handleExport}
+                disabled={exporting}
+                class="shrink-0 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {importing ? 'Restoring...' : 'Restore backup'}
+                {exporting ? 'Exporting...' : 'Export backup'}
             </button>
-          </div>
         </div>
-      {/if}
 
-      {#if errorMessage}
-        <p class="text-sm text-red-600 dark:text-red-400" role="alert">{errorMessage}</p>
-      {/if}
-      {#if successMessage}
-        <p class="text-sm text-green-600 dark:text-green-400" role="status">{successMessage}</p>
-      {/if}
+        <hr class="border-gray-200 dark:border-gray-700">
+
+        <!-- Import -->
+        <div class="space-y-3">
+            <div>
+                <label
+                    for="backup-file-input"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                    Restore from a backup
+                </label>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Choose a TimeWarden backup file. Nothing is changed until you confirm.
+                </p>
+            </div>
+
+            <input
+                id="backup-file-input"
+                bind:this={fileInput}
+                type="file"
+                accept=".json,application/json"
+                onchange={handleFileChange}
+                class="block w-full text-sm text-gray-700 dark:text-gray-300 file:me-3 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-blue-600 dark:file:text-blue-400 file:bg-blue-50 dark:file:bg-blue-900/30 file:border-0 file:rounded-md file:cursor-pointer hover:file:bg-blue-100 dark:hover:file:bg-blue-900/50 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-md"
+            >
+
+            {#if selectedFileName && !summary && !errorMessage}
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                    Reading {selectedFileName}...
+                </p>
+            {/if}
+
+            {#if summary && backup}
+                <div
+                    class="rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 p-4"
+                    role="group"
+                    aria-label="Backup preview"
+                >
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">
+                        Backup preview{selectedFileName ? ` — ${selectedFileName}` : ''}
+                    </p>
+                    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                        <dt class="text-gray-500 dark:text-gray-400">Domains</dt>
+                        <dd class="text-gray-900 dark:text-gray-100">{summary.domainCount}</dd>
+                        <dt class="text-gray-500 dark:text-gray-400">History</dt>
+                        <dd class="text-gray-900 dark:text-gray-100">
+                            {summary.usageDays} day{summary.usageDays === 1 ? '' : 's'}
+                        </dd>
+                        <dt class="text-gray-500 dark:text-gray-400">Exported</dt>
+                        <dd class="text-gray-900 dark:text-gray-100">
+                            {formatExportedAt(summary.exportedAt)}
+                        </dd>
+                    </dl>
+
+                    <div class="mt-4 flex items-start gap-2">
+                        <input
+                            id="backup-include-usage"
+                            type="checkbox"
+                            bind:checked={includeUsage}
+                            class="mt-0.5 h-4 w-4 rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-2 focus:ring-blue-500"
+                        >
+                        <label
+                            for="backup-include-usage"
+                            class="text-sm text-gray-700 dark:text-gray-300"
+                        >
+                            Also restore usage history (your current day is kept)
+                        </label>
+                    </div>
+
+                    <div class="mt-4 flex justify-end">
+                        <button
+                            type="button"
+                            onclick={handleRestoreClick}
+                            disabled={importing}
+                            class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {importing ? 'Restoring...' : 'Restore backup'}
+                        </button>
+                    </div>
+                </div>
+            {/if}
+
+            {#if errorMessage}
+                <p class="text-sm text-red-600 dark:text-red-400" role="alert">{errorMessage}</p>
+            {/if}
+            {#if successMessage}
+                <p class="text-sm text-green-600 dark:text-green-400" role="status">
+                    {successMessage}
+                </p>
+            {/if}
+        </div>
     </div>
-  </div>
 </section>
 
 <ConfirmDialog
-  open={showConfirm}
-  title="Restore Backup"
-  message="This will replace all of your domains and settings with the contents of this backup. If you chose to restore usage history, older days will be replaced too — your current day is kept. This cannot be undone."
-  confirmLabel="Restore"
-  onconfirm={handleConfirmImport}
-  oncancel={() => { showConfirm = false; }}
+    open={showConfirm}
+    title="Restore Backup"
+    message="This will replace all of your domains and settings with the contents of this backup. If you chose to restore usage history, older days will be replaced too — your current day is kept. This cannot be undone."
+    confirmLabel="Restore"
+    onconfirm={handleConfirmImport}
+    oncancel={() => {
+        showConfirm = false;
+    }}
 />

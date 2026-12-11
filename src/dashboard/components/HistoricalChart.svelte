@@ -118,121 +118,130 @@ function handleBarLeave() {
 </script>
 
 <section>
-  <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">Daily Usage</h2>
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">Daily Usage</h2>
 
-  {#if days.length === 0 || domains.length === 0}
-    <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 text-center text-gray-500 dark:text-gray-400">
-      No usage data for this period.
-    </div>
-  {:else}
-    <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-      <!-- Legend -->
-      <div class="flex flex-wrap gap-3 mb-3">
-        {#each domains as domain, i}
-          <div class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
-            <span
-              class="inline-block w-3 h-3 rounded-sm"
-              style="background: {getDomainColor(domain, i)}"
-            ></span>
-            {domain}
-          </div>
-        {/each}
-      </div>
-
-      <!-- SVG Chart -->
-      <div class="relative overflow-x-auto">
-        <svg
-          viewBox="0 0 {CHART_WIDTH} {CHART_HEIGHT}"
-          class="w-full"
-          style="min-width: {Math.max(400, days.length * 20)}px"
-          role="img"
-          aria-label="Daily usage bar chart"
+    {#if days.length === 0 || domains.length === 0}
+        <div
+            class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 text-center text-gray-500 dark:text-gray-400"
         >
-          <!-- Y-axis grid lines and labels -->
-          {#each yTicks as tick}
-            {@const y = PADDING_TOP + plotHeight - (tick / maxTotal) * plotHeight}
-            <line
-              x1={PADDING_LEFT}
-              y1={y}
-              x2={PADDING_LEFT + plotWidth}
-              y2={y}
-              stroke="#e5e7eb"
-              stroke-width="1"
-            />
-            <text
-              x={PADDING_LEFT - 8}
-              y={y + 4}
-              text-anchor="end"
-              fill="#9ca3af"
-              font-size="11"
-            >
-              {formatCompactTime(tick)}
-            </text>
-          {/each}
-
-          <!-- Bars -->
-          {#each bars as bar}
-            <!-- Invisible hover target for the full bar area -->
-            <rect
-              x={bar.x}
-              y={PADDING_TOP}
-              width={barWidth}
-              height={plotHeight}
-              fill="transparent"
-              onmouseenter={(e) => handleBarEnter(bar, e)}
-              onmouseleave={handleBarLeave}
-              role="presentation"
-            />
-
-            <!-- Stacked segments -->
-            {#each bar.segments as seg}
-              <rect
-                x={bar.x}
-                y={seg.y}
-                width={barWidth}
-                height={Math.max(1, seg.height)}
-                fill={seg.color}
-                rx="1"
-                onmouseenter={(e) => handleBarEnter(bar, e)}
-                onmouseleave={handleBarLeave}
-                role="presentation"
-              />
-            {/each}
-
-            <!-- X-axis date label (show every Nth to avoid overlap) -->
-            {#if days.length <= 14 || bars.indexOf(bar) % Math.ceil(days.length / 10) === 0}
-              <text
-                x={bar.x + barWidth / 2}
-                y={CHART_HEIGHT - 8}
-                text-anchor="middle"
-                fill="#9ca3af"
-                font-size="10"
-              >
-                {bar.dateLabel}
-              </text>
-            {/if}
-          {/each}
-        </svg>
-
-        <!-- Tooltip -->
-        {#if hoveredBar}
-          <div
-            class="absolute pointer-events-none bg-gray-900 text-white text-xs rounded-lg px-3 py-2 shadow-lg z-10"
-            style="left: {tooltipX}px; top: {tooltipY}px; transform: translate(-50%, -100%)"
-          >
-            <div class="font-medium mb-1">{hoveredBar.dateLabel}</div>
-            {#each hoveredBar.segments as seg}
-              <div class="flex items-center gap-1.5">
-                <span class="inline-block w-2 h-2 rounded-sm" style="background: {seg.color}"></span>
-                {seg.domain}: {formatCompactTime(seg.height / plotHeight * maxTotal)}
-              </div>
-            {/each}
-            <div class="border-t border-gray-700 mt-1 pt-1 font-medium">
-              Total: {formatCompactTime(hoveredBar.totalSeconds)}
+            No usage data for this period.
+        </div>
+    {:else}
+        <div
+            class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4"
+        >
+            <!-- Legend -->
+            <div class="flex flex-wrap gap-3 mb-3">
+                {#each domains as domain, i}
+                    <div class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
+                        <span
+                            class="inline-block w-3 h-3 rounded-sm"
+                            style="background: {getDomainColor(domain, i)}"
+                        ></span>
+                        {domain}
+                    </div>
+                {/each}
             </div>
-          </div>
-        {/if}
-      </div>
-    </div>
-  {/if}
+
+            <!-- SVG Chart -->
+            <div class="relative overflow-x-auto">
+                <svg
+                    viewBox="0 0 {CHART_WIDTH} {CHART_HEIGHT}"
+                    class="w-full"
+                    style="min-width: {Math.max(400, days.length * 20)}px"
+                    role="img"
+                    aria-label="Daily usage bar chart"
+                >
+                    <!-- Y-axis grid lines and labels -->
+                    {#each yTicks as tick}
+                        {@const y = PADDING_TOP + plotHeight - (tick / maxTotal) * plotHeight}
+                        <line
+                            x1={PADDING_LEFT}
+                            y1={y}
+                            x2={PADDING_LEFT + plotWidth}
+                            y2={y}
+                            stroke="#e5e7eb"
+                            stroke-width="1"
+                        />
+                        <text
+                            x={PADDING_LEFT - 8}
+                            y={y + 4}
+                            text-anchor="end"
+                            fill="#9ca3af"
+                            font-size="11"
+                        >
+                            {formatCompactTime(tick)}
+                        </text>
+                    {/each}
+
+                    <!-- Bars -->
+                    {#each bars as bar}
+                        <!-- Invisible hover target for the full bar area -->
+                        <rect
+                            x={bar.x}
+                            y={PADDING_TOP}
+                            width={barWidth}
+                            height={plotHeight}
+                            fill="transparent"
+                            onmouseenter={(e) => handleBarEnter(bar, e)}
+                            onmouseleave={handleBarLeave}
+                            role="presentation"
+                        />
+
+                        <!-- Stacked segments -->
+                        {#each bar.segments as seg}
+                            <rect
+                                x={bar.x}
+                                y={seg.y}
+                                width={barWidth}
+                                height={Math.max(1, seg.height)}
+                                fill={seg.color}
+                                rx="1"
+                                onmouseenter={(e) => handleBarEnter(bar, e)}
+                                onmouseleave={handleBarLeave}
+                                role="presentation"
+                            />
+                        {/each}
+
+                        <!-- X-axis date label (show every Nth to avoid overlap) -->
+                        {#if days.length <= 14 ||
+                            bars.indexOf(bar) % Math.ceil(days.length / 10) === 0}
+                            <text
+                                x={bar.x + barWidth / 2}
+                                y={CHART_HEIGHT - 8}
+                                text-anchor="middle"
+                                fill="#9ca3af"
+                                font-size="10"
+                            >
+                                {bar.dateLabel}
+                            </text>
+                        {/if}
+                    {/each}
+                </svg>
+
+                <!-- Tooltip -->
+                {#if hoveredBar}
+                    <div
+                        class="absolute pointer-events-none bg-gray-900 text-white text-xs rounded-lg px-3 py-2 shadow-lg z-10"
+                        style="left: {tooltipX}px; top: {tooltipY}px; transform: translate(-50%, -100%)"
+                    >
+                        <div class="font-medium mb-1">{hoveredBar.dateLabel}</div>
+                        {#each hoveredBar.segments as seg}
+                            <div class="flex items-center gap-1.5">
+                                <span
+                                    class="inline-block w-2 h-2 rounded-sm"
+                                    style="background: {seg.color}"
+                                ></span>
+                                {seg.domain}:
+                                {formatCompactTime((seg.height / plotHeight) * maxTotal)}
+                            </div>
+                        {/each}
+                        <div class="border-t border-gray-700 mt-1 pt-1 font-medium">
+                            Total: {formatCompactTime(hoveredBar.totalSeconds)}
+                        </div>
+                    </div>
+                {/if}
+            </div>
+        </div>
+    {/if}
 </section>
