@@ -20,16 +20,25 @@ src/core/       pure logic + typed storage access, shared by background and UI
   format.ts     duration/date formatting
   backup.ts     backup v2 build/parse
   storage.ts    typed browser.storage.local access + change subscription
+  messages.ts   UI → background command union + shape check (no browser calls)
+src/background/ the engine that runs the extension
+  index.ts      listener registration only; forwards every event to the engine
+  engine.ts     serialized command queue, reconcile loop, commands
+  tracker.ts    in-memory tabs/windows/idle model and the counting-tab query
+  days.ts       in-memory week of Day entries + dirty-only writes + pruning
+  badge.ts      what the toolbar badge shows right now
+  effects.ts    thin wrappers for redirect/notify/badge/alarm side effects
 src/test/       fake-browser.ts and test factories
 ```
 
 Every module in `src/core` is pure except `storage.ts`, which owns all
 `browser.storage` access. No core module imports from `src/lib`,
-`src/background` or any UI code.
+`src/background` or any UI code. `src/background` depends only on `src/core`
+and the WebExtension APIs.
 
-The legacy `src/lib/`, `src/background/` and page code is still in place and
-still runs. It is replaced by the background and UI described at the end of
-this document in the next PR of this stack.
+The legacy `src/lib/` modules and page code are still in place and still run;
+the UI is ported to the core on top of this background in the next PR of this
+stack.
 
 ## Data model
 
@@ -151,21 +160,98 @@ days? }`. `backup.ts` builds and parses it; parsing re-validates the whole file
 and rejects other formats or versions with a readable error. `format.ts` is the
 only place durations, badges, clock times and dashboard dates are rendered.
 
-## Background and UI (next PR of this stack)
+## Background
 
-The background will own a single serialized command queue over an in-memory
-`{ config, runtime, days }`, drive tracking from tab, window and idle events,
-reconcile after each command (rollover, tracking transitions, grace, blocks,
-notifications, exemption, badge, tick alarm), and persist only changed keys.
-The UI will read storage directly through a shared Svelte store, render
-`evaluate()` and send only commands (exempt, focus, backup import). These
-sections land in the next PR of this stack; the core modules above are their
-shared contract.
+The background is an event page: Firefox may unload it between events and load
+it again for the next one. `index.ts` therefore registers every listener
+synchronously at module top level and does nothing else; each listener forwards
+to the engine and logs a failed promise. Listeners: `tabs.onActivated`,
+`tabs.onUpdated`, `tabs.onRemoved`, `windows.onFocusChanged`,
+`idle.onStateChanged` (with `idle.setDetectionInterval(60)`),
+`alarms.onAlarm`, `runtime.onMessage`, `storage.onChanged` (config key only),
+`runtime.onStartup`, `runtime.onInstalled` and `notifications.onClicked`.
+
+### One queue, one writer
+
+`engine.ts` owns the in-memory `{ config, runtime, days }`. Initialization is
+memoized and every entry point awaits it, so the first event of a page load
+loads config/runtime, recovers tabs and the focused window, reads the idle
+state and reconciles before anything else runs.
+
+Every event becomes a command appended to a single promise-chain queue.
+Commands never await the queue from inside, so there is no re-entrancy and no
+interleaving between an event's read and its write. The background is the sole
+writer of `runtime` and `day:*`; it also writes `config` during a backup import,
+which is a command because tracking must stop first. That is what makes the
+"single writer per key" table below safe without locks.
+
+After each command the engine runs `reconcile(now)`:
+
+1. **Rollover.** If `dayFor(now)` changed, flush tracking into the old day at
+   the period boundary (and end its sessions), clear that day's grace and
+   exemption, persist, load the new week, restart sessions on the new day, and
+   prune `day:*` keys beyond the newest 35. A page that was resumed after the
+   reset starts its new session at `now` instead of charging the unknown gap.
+2. **Desired tracking.** For every counting tab (active tab of the focused
+   window while not idle, or audible), `ruleForUrl` picks the most specific
+   enabled rule. Rules that are blocked or in grace are skipped; the active
+   exempt tab counts toward the exemption instead. Focused wins over audible.
+3. **Apply the delta.** Stop sessions that are no longer wanted, flushing
+   seconds, `bySite` and `secondsByHour` and updating `longestSessionSeconds`;
+   start new ones (creating the `RuleDay` snapshot, `sessions++`,
+   `sessionsByHour++`). A pattern change re-attributes elapsed time without
+   starting a new session.
+4. **Grace, blocks, notifications, exemption.** Budget exhaustion while
+   tracked starts grace (at most once per rule per day; `graceSeconds = 0`
+   blocks immediately) and stops tracking; newly blocked rules count a block
+   and their open tabs are redirected; due threshold notifications are sent
+   and their keys recorded; the exemption charges its tab's counting time to
+   `Day.exemptSeconds` and ends on navigation, tab close, manual end, a block
+   on its rule, an exhausted allowance or the day reset. The pass repeats up
+   to twice if any of this changed state, so an exemption ending can start
+   tracking in the same reconcile.
+5. **Persist.** Only changed keys are written: `runtime` when its state
+   changed, `day:` entries only when their numbers changed.
+6. **Badge and tick.** The badge follows the active tab's rule, a focus
+   session, or the active exemption; a seconds-level countdown (grace,
+   exemption, under a minute left) schedules a 1 s `setTimeout` refresh.
+   A single `tick` alarm is armed at `Evaluation.nextChangeAt` (cleared when
+   null), and a `flush` alarm every 0.5 min moves in-flight time into today's
+   day (and re-anchors active sessions) so storage and the UI stay current and
+   a restart never loses more than the last flush.
+
+Navigation is handled directly on `tabs.onUpdated` with a `url`: the engine
+evaluates in memory (no storage read), counts a visit when the tab moves into a
+rule it was not in before, and redirects to
+`blocked.html?rule=<id>&url=<encoded original>` when `isUrlBlocked` matches.
+Non-http(s) URLs (including the blocked page itself) are never redirected.
+
+### Commands
+
+`src/core/messages.ts` defines the one discriminated union the UI sends:
+`exempt.start {tabId}`, `exempt.end`, `focus.start {minutes}`, `focus.extend`,
+`focus.end` and `backup.import {json, includeDays}`, each with a typed result
+(`exempt.start` can refuse with `not-tracked-site`, `blocked`, `in-grace`,
+`no-allowance` or `already-exempt`). The background validates every incoming
+message shape and answers `{ ok: false, error }` for anything else. A backup
+import is re-parsed and re-validated, flushes and stops all tracking, clears
+runtime except an active focus session, replaces config (and all day keys when
+asked), reloads state and reconciles.
+
+### The UI (next PR of this stack)
+
+The UI reads storage directly through a shared Svelte store, renders
+`evaluate()` and sends only the commands above. These sections land in the next
+PR of this stack; the core modules and this background are their contract.
 
 ## Tests
 
 Core tests sit next to the code (`*.test.ts`) and cover periods including DST,
 matching/specificity, schedules, focus helpers, evaluate scenarios, notify,
 validate, backup round-trips, formatting and storage against
-`src/test/fake-browser.ts`. `pnpm bench` runs `evaluate.bench.ts` with 1000
-rules × 3 patterns, 30 days of data and 20 tracked rules.
+`src/test/fake-browser.ts`. `src/background/*.test.ts` drives the engine with
+the same fake browser and an injected clock: tracking transitions, audible and
+idle counting, shared budgets, grace → block → redirect, schedules, focus,
+exemption, notification firing once across a restart, rollover and pruning,
+config changes and backup import. `pnpm bench` runs `evaluate.bench.ts` with
+1000 rules × 3 patterns, 30 days of data and 20 tracked rules.
