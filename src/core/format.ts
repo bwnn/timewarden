@@ -62,6 +62,20 @@ export function formatBadge(seconds: number): string {
     return `${total}s`;
 }
 
+/**
+ * Chart-axis durations: like `short`, but keeps the seconds of a mixed
+ * duration so gridline labels stay distinct ("1m 30s", "1h 30m").
+ */
+export function formatAxisDuration(seconds: number): string {
+    const total = normaliseSeconds(seconds);
+    const hours = Math.floor(total / 3_600);
+    const minutes = Math.floor((total % 3_600) / 60);
+    const rest = total % 60;
+    if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+    if (minutes > 0) return rest > 0 ? `${minutes}m ${rest}s` : `${minutes}m`;
+    return `${rest}s`;
+}
+
 /** Local wall-clock "HH:MM" for a ms timestamp (or a Date). */
 export function formatTime(value: number | Date): string {
     const date = value instanceof Date ? value : new Date(value);
@@ -90,4 +104,12 @@ export function formatDate(date: string): string {
     if (!match) return date;
     const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
     return `${WEEKDAYS[parsed.getDay()]}, ${MONTHS[parsed.getMonth()]} ${parsed.getDate()}`;
+}
+
+/** Compact chart-axis label for a "YYYY-MM-DD" date, e.g. "Jan 5". */
+export function formatShortDate(date: string): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    if (!match) return date;
+    const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return `${MONTHS[parsed.getMonth()]} ${parsed.getDate()}`;
 }
