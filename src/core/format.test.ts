@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { at } from '../test/factories';
-import { formatBadge, formatDate, formatDuration, formatTime } from './format';
+import { formatBadge, formatCountdown, formatDate, formatDuration, formatTime } from './format';
+
+describe('formatCountdown', () => {
+    it('ticks as a clock under a day', () => {
+        expect(formatCountdown(59)).toBe('0:59');
+        expect(formatCountdown(7_509)).toBe('2:05:09');
+        expect(formatCountdown(86_399)).toBe('23:59:59');
+    });
+
+    it('shows days and hours from one day on', () => {
+        expect(formatCountdown(86_400)).toBe('1d');
+        expect(formatCountdown(251_892)).toBe('2d 21h');
+        expect(formatCountdown(2 * 86_400 + 22 * 3_600 + 59)).toBe('2d 22h');
+    });
+});
 
 describe('formatDuration', () => {
     it('formats the short style', () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
 import { onDestroy, onMount } from 'svelte';
-import { formatDuration } from '$core/format';
+import { formatCountdown, formatDuration } from '$core/format';
 import { untilLabel } from '../ui/block';
 import Button from '../ui/components/Button.svelte';
 import Card from '../ui/components/Card.svelte';
@@ -21,7 +21,7 @@ const until = $derived(view.until === null ? null : untilLabel(view.until, store
 const countdown = $derived.by(() => {
     if (view.until === null) return null;
     const seconds = Math.max(0, Math.ceil((view.until - store.now) / 1_000));
-    return formatDuration(seconds, 'clock');
+    return formatCountdown(seconds);
 });
 
 const headingColour = $derived(

@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { RuleStatus } from '$core/evaluate';
-import { formatDuration } from '$core/format';
+import { formatCountdown, formatDuration } from '$core/format';
 import { BLOCK_COPY, untilLabel } from '../../ui/block';
 import Meter from '../../ui/components/Meter.svelte';
 
@@ -21,7 +21,7 @@ const graceSeconds = $derived(
 const countdown = $derived.by(() => {
     if (!status.block?.until) return null;
     const seconds = Math.max(0, Math.ceil((status.block.until - now) / 1_000));
-    return formatDuration(seconds, 'clock');
+    return formatCountdown(seconds);
 });
 </script>
 

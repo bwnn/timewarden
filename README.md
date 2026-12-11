@@ -178,6 +178,9 @@ When several reasons apply at once, the blocked page shows the strongest one:
 3. `schedule` -- a blocked-hours window (until the window ends)
 4. `focus` -- an active focus session (until it ends)
 
+The page shows when the block lifts and a countdown to it: a ticking clock
+under a day ("2:05:09"), days and hours beyond that ("2d 22h").
+
 A grace period only shields the budget reasons, `limit` and `weekly`. Scheduled
 blocks and focus mode are never delayed by grace.
 

@@ -153,11 +153,23 @@ function formatExportedAt(value: string): string {
     <div class="space-y-5">
         <div class="space-y-2">
             <h3 class="text-xs font-semibold text-[var(--text)]">Export</h3>
-            <Toggle
-                label="Include usage history"
-                hint="Without it the file holds only rules and settings."
-                bind:checked={includeHistory}
-            />
+            <label class="flex cursor-pointer items-start gap-2">
+                <input
+                    type="checkbox"
+                    class="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--primary)]"
+                    aria-describedby="export-history-hint"
+                    bind:checked={includeHistory}
+                >
+                <span class="min-w-0">
+                    <span class="block text-sm text-[var(--text)]">Include usage history</span>
+                    <span
+                        id="export-history-hint"
+                        class="block text-[11px] text-[var(--text-muted)]"
+                    >
+                        Without it the file holds only rules and settings.
+                    </span>
+                </span>
+            </label>
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <p class="text-[11px] text-[var(--text-muted)]">
                     Downloads a JSON file with your saved rules and settings.
