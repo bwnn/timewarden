@@ -30,10 +30,12 @@ interface Props {
 
 let { rule, defaults, otherRules, onsave, oncancel }: Props = $props();
 
-let draft = $state<RuleDraft>(untrack(() => draftFromRule(rule, defaults)));
+let draft = $state<RuleDraft>(
+    untrack(() => draftFromRule($state.snapshot(rule), $state.snapshot(defaults))),
+);
 let attempted = $state(false);
 
-const validation = $derived(validateRule(ruleFromDraft(draft), otherRules));
+const validation = $derived(validateRule(ruleFromDraft($state.snapshot(draft)), otherRules));
 const errors = $derived(attempted && !validation.ok ? validation.errors : []);
 
 const dailyPath = 'notifications.daily';
@@ -49,7 +51,7 @@ function setWeeklyMode(mode: string): void {
 
 function save(): void {
     attempted = true;
-    const result = validateRule(ruleFromDraft(draft), otherRules);
+    const result = validateRule(ruleFromDraft($state.snapshot(draft)), otherRules);
     if (!result.ok) return;
     onsave(result.value);
 }

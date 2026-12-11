@@ -56,7 +56,11 @@ function exportBackup(): void {
     error = null;
     message = null;
     try {
-        const file = buildBackup(config, includeHistory ? days : null, Date.now());
+        const file = buildBackup(
+            $state.snapshot(config),
+            includeHistory ? $state.snapshot(days) : null,
+            Date.now(),
+        );
         download(`timewarden-backup-${file.exportedAt.slice(0, 10)}.json`, backupToJson(file));
         message = includeHistory
             ? 'Backup downloaded with your usage history.'

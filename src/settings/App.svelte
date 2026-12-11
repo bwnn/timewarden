@@ -84,7 +84,8 @@ function usedToday(ruleId: string): number {
 async function save(): Promise<void> {
     if (!draft) return;
     attempted = true;
-    const result = validateConfig(draft);
+    // Svelte state is a proxy, which structured clone (storage) refuses.
+    const result = validateConfig($state.snapshot(draft));
     if (!result.ok) return;
 
     // Saving writes the whole config, so a draft made before another tab

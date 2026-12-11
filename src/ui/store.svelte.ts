@@ -60,7 +60,10 @@ export class AppStore {
 
     /** Load every day key: pages need up to 30 days and the store is shared. */
     async load(): Promise<void> {
-        this.loading = true;
+        // `loading` starts true for the first load. A later refresh keeps the
+        // page mounted, so its local state (a "restored" message) survives;
+        // only a retry after an error shows the spinner again.
+        if (this.error !== null) this.loading = true;
         try {
             const seen = this.changeCount;
             const [config, runtime, days] = await Promise.all([

@@ -272,7 +272,14 @@ when storage changes. Day changes are merged by date, so a background flush
 never replaces the history the dashboard is showing. Pages that display
 countdowns construct the store with `{ tick: true }`: `now` advances once a
 second while `document.visibilityState === 'visible'` and stops while hidden.
-There is no polling of the background.
+There is no polling of the background. Only the first load (or a retry after
+an error) shows the loading state; a refresh keeps the page mounted so local
+state such as a "Backup restored" message survives.
+
+Svelte `$state` values are proxies, which structured clone refuses. Pass
+`$state.snapshot(value)` to anything that clones or stores (`structuredClone`,
+`browser.storage`, the core draft and backup helpers); unit tests run on plain
+objects and cannot catch a missing snapshot.
 
 `src/ui/page.ts` is the only page bootstrap: every `main.ts` is
 `mountPage(App)`. It imports `app.css`, mounts on `#app` and applies the theme
