@@ -61,7 +61,7 @@ onMount(() => {
 onDestroy(() => store.destroy());
 </script>
 
-<main class="flex min-h-screen items-start justify-center bg-[var(--bg)] p-4 text-[var(--text)]">
+<main class="flex min-h-screen items-center justify-center bg-[var(--bg)] p-4 text-[var(--text)]">
     <div class="w-full max-w-md py-8">
         <Status loading={store.loading} error={store.error} onretry={() => store.load()}>
             <div class="text-center">
@@ -108,16 +108,16 @@ onDestroy(() => store.destroy());
                 </div>
             {/if}
 
-            <div class="mt-6 flex flex-wrap gap-3">
+            <div class="mt-6 grid gap-3 sm:auto-cols-fr sm:grid-flow-col">
                 {#if view.kind === 'available' && query.originalUrl}
-                    <div class="min-w-0 grow">
+                    <div class="min-w-0">
                         <Button href={query.originalUrl} block>Go back to the page</Button>
                     </div>
                 {/if}
-                <div class="min-w-0 grow">
+                <div class="min-w-0">
                     <Button variant="secondary" block onclick={closeTab}>Close tab</Button>
                 </div>
-                <div class="min-w-0 grow">
+                <div class="min-w-0">
                     <Button variant="secondary" block onclick={openDashboard}
                         >Open dashboard</Button
                     >

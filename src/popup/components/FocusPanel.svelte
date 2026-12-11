@@ -168,7 +168,7 @@ onDestroy(clearHold);
                     label="Extend focus mode by {FOCUS_EXTEND_MINUTES} minutes"
                     onclick={extend}
                 >
-                    Extend
+                    Extend +{FOCUS_EXTEND_MINUTES}m
                 </Button>
             </div>
 
