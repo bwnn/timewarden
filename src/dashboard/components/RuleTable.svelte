@@ -91,9 +91,22 @@ function toggleSites(id: string): void {
                                         : `Show site breakdown for ${row.name}`}
                                     onclick={() => toggleSites(row.id)}
                                 >
-                                    <span aria-hidden="true">
-                                        {expanded[row.id] ? '▾' : '▸'}
-                                    </span>
+                                    <svg
+                                        class="h-3.5 w-3.5 transition-transform {expanded[row.id]
+                                            ? 'rotate-90'
+                                            : ''}"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="2.5"
+                                        viewBox="0 0 24 24"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            d="M9 5l7 7-7 7"
+                                        />
+                                    </svg>
                                 </button>
                                 <div class="min-w-0">
                                     <span
