@@ -3,6 +3,7 @@ import { MAX_PATTERNS } from '$core/defaults';
 import { isValidRulePattern, normalizeRuleInput } from '$core/rules';
 import Button from './Button.svelte';
 import Field from './Field.svelte';
+import Input from './Input.svelte';
 
 interface Props {
     patterns?: string[];
@@ -20,7 +21,7 @@ let {
     max = MAX_PATTERNS,
 }: Props = $props();
 
-let inputs = $state<(HTMLInputElement | null)[]>([]);
+let inputs = $state<({ focus(): void } | null)[]>([]);
 function add(): void {
     if (patterns.length >= max) return;
     patterns.push('');
@@ -49,59 +50,61 @@ function rowError(index: number): string | undefined {
 
 <div class="space-y-2">
     {#each patterns as pattern, index (index)}
-        <div class="flex items-start gap-2">
-            <div class="min-w-0 flex-1">
-                <Field
-                    label="Pattern {index + 1}"
-                    hint={index === 0
-                        ? 'For example example.com, *.example.com or example.com/path.'
-                        : undefined}
-                    error={rowError(index)}
-                >
-                    {#snippet children({ id, describedBy })}
-                        <input
-                            {id}
-                            bind:this={inputs[index]}
-                            type="text"
-                            value={pattern}
-                            aria-describedby={describedBy}
-                            placeholder="example.com"
-                            autocomplete="off"
-                            spellcheck="false"
-                            oninput={(event) => {
-                                patterns[index] = event.currentTarget.value;
-                            }}
-                            onblur={(event) => normalize(index, event)}
-                            class="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-sm text-[var(--text)]"
-                        >
-                    {/snippet}
-                </Field>
-            </div>
-            <div class="pt-5">
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    label="Remove pattern {index + 1}"
-                    disabled={patterns.length <= 1}
-                    onclick={() => remove(index)}
-                >
-                    Remove
-                </Button>
-            </div>
+        <div class="flex items-center gap-2">
+            <Field
+                class="min-w-0 flex-1"
+                hideLabel
+                label="Pattern {index + 1}"
+                error={rowError(index)}
+            >
+                {#snippet children({ id, describedBy, invalid })}
+                    <Input
+                        {id}
+                        {describedBy}
+                        {invalid}
+                        bind:this={inputs[index]}
+                        value={pattern}
+                        placeholder="example.com"
+                        autocomplete="off"
+                        spellcheck={false}
+                        mono
+                        oninput={(event) => {
+                            patterns[index] = event.currentTarget.value;
+                        }}
+                        onblur={(event) => normalize(index, event)}
+                    />
+                {/snippet}
+            </Field>
+            <Button
+                variant="danger-ghost"
+                size="md"
+                iconOnly
+                icon="trash"
+                label="Remove pattern {index + 1}"
+                disabled={patterns.length <= 1}
+                onclick={() => remove(index)}
+            />
         </div>
     {:else}
         <p class="text-sm text-[var(--text-muted)]">No patterns yet.</p>
     {/each}
 
     {#if listError}
-        <p class="text-[11px] text-[var(--danger)]" role="alert">{listError}</p>
+        <p class="text-xs text-[var(--danger)]" role="alert">{listError}</p>
     {/if}
 
-    <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-[11px] text-[var(--text-muted)]">
-            Up to {max} patterns. All of them share this rule's budget.
-        </p>
-        <Button variant="secondary" size="sm" disabled={patterns.length >= max} onclick={add}>
+    <p class="text-xs text-[var(--text-muted)]">
+        For example example.com, *.example.com or example.com/path.
+    </p>
+
+    <div class="mt-3 flex items-center justify-between gap-3">
+        <Button
+            variant="secondary"
+            size="sm"
+            icon="plus"
+            disabled={patterns.length >= max}
+            onclick={add}
+        >
             Add pattern
         </Button>
     </div>

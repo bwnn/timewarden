@@ -80,17 +80,17 @@ $effect(() => {
     tabindex="-1"
     aria-labelledby="{uid}-title"
     aria-describedby={message ? `${uid}-message` : undefined}
-    class="w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0 text-[var(--text)] shadow-xl backdrop:bg-[var(--overlay)]"
+    class="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0 text-[var(--text)] shadow-xl backdrop:bg-[var(--overlay)]"
     oncancel={(event) => {
         event.preventDefault();
         dismiss();
     }}
 >
-    <div class="space-y-3 p-5">
+    <div class="space-y-4 p-6">
         <h2 id="{uid}-title" class="text-base font-semibold">{title}</h2>
 
         {#if message}
-            <p id="{uid}-message" class="text-sm text-[var(--text-muted)]">{message}</p>
+            <p id="{uid}-message" class="-mt-2 text-sm text-[var(--text-muted)]">{message}</p>
         {/if}
 
         {#if children}
@@ -98,11 +98,8 @@ $effect(() => {
         {/if}
 
         {#if confirmText !== undefined}
-            <div class="space-y-1.5">
-                <label
-                    for="{uid}-confirm"
-                    class="block text-xs font-medium text-[var(--text-muted)]"
-                >
+            <div class="flex flex-col gap-1.5">
+                <label for="{uid}-confirm" class="text-[13px] font-medium text-[var(--text)]">
                     Type “{confirmText}” to confirm
                 </label>
                 <input
@@ -111,12 +108,12 @@ $effect(() => {
                     type="text"
                     bind:value={typed}
                     autocomplete="off"
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]"
+                    class="tw-control"
                 >
             </div>
         {/if}
 
-        <div class="flex justify-end gap-2 pt-1">
+        <div class="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onclick={dismiss}>{cancelLabel}</Button>
             <Button
                 variant={danger ? 'danger' : 'primary'}

@@ -5,9 +5,22 @@ interface Props {
     disabled?: boolean;
     /** Extra explanation announced with the switch. */
     hint?: string;
+    /** Keep the label for assistive tech only: a bare switch in a row. */
+    hideLabel?: boolean;
+    /** Label after the switch (default) or before it, pushed to the far edge. */
+    labelPosition?: 'end' | 'start';
+    onchange?: (checked: boolean) => void;
 }
 
-let { checked = $bindable(false), label, disabled = false, hint }: Props = $props();
+let {
+    checked = $bindable(false),
+    label,
+    disabled = false,
+    hint,
+    hideLabel = false,
+    labelPosition = 'end',
+    onchange,
+}: Props = $props();
 
 const uid = $props.id();
 </script>
@@ -16,28 +29,38 @@ const uid = $props.id();
     type="button"
     role="switch"
     aria-checked={checked}
+    aria-label={hideLabel ? label : undefined}
     aria-describedby={hint ? `${uid}-hint` : undefined}
     {disabled}
     onclick={() => {
         checked = !checked;
+        onchange?.(checked);
     }}
-    class="flex w-full cursor-pointer items-center gap-2 text-left disabled:cursor-not-allowed disabled:opacity-50"
+    class="group flex cursor-pointer items-start gap-3 text-left disabled:cursor-not-allowed disabled:opacity-55 {hideLabel
+        ? ''
+        : 'w-full'} {labelPosition === 'start' ? 'flex-row-reverse justify-between' : ''}"
 >
     <span
-        class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors {checked
+        class="relative mt-px inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors {checked
             ? 'bg-[var(--primary)]'
-            : 'bg-[var(--bar-empty)]'}"
+            : 'bg-[var(--border-strong)]'}"
     >
         <span
-            class="inline-block h-4 w-4 rounded-full bg-[var(--surface)] shadow transition-transform {checked
-                ? 'translate-x-4'
+            class="inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform {checked
+                ? 'translate-x-[18px]'
                 : 'translate-x-0.5'}"
         ></span>
     </span>
-    <span class="min-w-0">
-        <span class="block text-sm text-[var(--text)]">{label}</span>
-        {#if hint}
-            <span id="{uid}-hint" class="block text-[11px] text-[var(--text-muted)]">{hint}</span>
-        {/if}
-    </span>
+    {#if !hideLabel}
+        <span class="min-w-0">
+            <span class="block text-sm font-medium text-[var(--text)]">{label}</span>
+            {#if hint}
+                <span id="{uid}-hint" class="mt-0.5 block text-xs text-[var(--text-muted)]"
+                    >{hint}</span
+                >
+            {/if}
+        </span>
+    {:else if hint}
+        <span id="{uid}-hint" class="sr-only">{hint}</span>
+    {/if}
 </button>

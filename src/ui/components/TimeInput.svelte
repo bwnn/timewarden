@@ -5,6 +5,10 @@ interface Props {
     disabled?: boolean;
     /** Set by the caller (Field) so its <label for> points here. */
     describedBy?: string;
+    /** Accessible name when no visible <label> points at the field. */
+    label?: string;
+    size?: 'sm' | 'md';
+    invalid?: boolean;
 }
 
 const uid = $props.id();
@@ -14,6 +18,9 @@ let {
     id = `${uid}-time`,
     disabled = false,
     describedBy,
+    label,
+    size = 'md',
+    invalid = false,
 }: Props = $props();
 </script>
 
@@ -22,6 +29,10 @@ let {
     type="time"
     bind:value
     {disabled}
+    aria-label={label}
     aria-describedby={describedBy}
-    class="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)] disabled:opacity-50"
+    aria-invalid={invalid || undefined}
+    data-size={size}
+    data-invalid={invalid}
+    class="tw-control tabular-nums"
 >

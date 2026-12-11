@@ -1,5 +1,8 @@
 <script lang="ts">
 import { onDestroy, onMount } from 'svelte';
+import Button from '../ui/components/Button.svelte';
+import PageHeader from '../ui/components/PageHeader.svelte';
+import SegmentedControl from '../ui/components/SegmentedControl.svelte';
 import Status from '../ui/components/Status.svelte';
 import { AppStore } from '../ui/store.svelte';
 import {
@@ -19,6 +22,8 @@ const store = new AppStore({ tick: true });
 const settingsUrl = browser.runtime.getURL('settings.html');
 
 let range = $state<DashboardRange>(7);
+
+const rangeOptions = DASHBOARD_RANGES.map((days) => ({ value: days, label: `${days} days` }));
 
 const summary = $derived(buildSummary(store.config, store.days, store.evaluation, range));
 const rows = $derived(buildRuleRows(store.config, store.days, store.evaluation, range));
@@ -45,47 +50,19 @@ onMount(() => {
 onDestroy(() => store.destroy());
 </script>
 
-<main class="min-h-screen bg-[var(--surface)] text-[var(--text)]">
-    <div class="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
-        <header class="flex flex-wrap items-end justify-between gap-4">
-            <div>
-                <h1 class="text-xl font-semibold">TimeWarden dashboard</h1>
-                <p class="mt-1 text-sm text-[var(--text-muted)]">
-                    History for every rule over the selected range. Live time for this page is in
-                    the popup.
-                </p>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-3">
-                <fieldset class="flex gap-1 rounded-lg border border-[var(--border)] p-1">
-                    <legend class="sr-only">Date range</legend>
-                    {#each DASHBOARD_RANGES as days (days)}
-                        <label class="flex cursor-pointer items-center">
-                            <input
-                                type="radio"
-                                name="range"
-                                value={days}
-                                checked={range === days}
-                                onchange={() => (range = days)}
-                                class="peer sr-only"
-                            >
-                            <span
-                                class="rounded-md px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] peer-checked:bg-[var(--primary)] peer-checked:text-[var(--surface)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--primary)]"
-                            >
-                                {days} days
-                            </span>
-                        </label>
-                    {/each}
-                </fieldset>
-
-                <a
-                    href={settingsUrl}
-                    class="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-1.5 text-sm font-medium text-[var(--text)] hover:bg-[var(--border)]"
-                >
-                    Settings
-                </a>
-            </div>
-        </header>
+<main class="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <div class="mx-auto max-w-6xl space-y-6 px-6 py-8">
+        <PageHeader title="Dashboard">
+            {#snippet actions()}
+                <SegmentedControl
+                    size="md"
+                    options={rangeOptions}
+                    bind:value={range}
+                    legend="Date range"
+                />
+                <Button variant="secondary" href={settingsUrl} icon="settings">Settings</Button>
+            {/snippet}
+        </PageHeader>
 
         <Status
             loading={store.loading}
@@ -105,7 +82,7 @@ onDestroy(() => store.destroy());
 
             <RuleTable {rows} rangeDays={range} />
 
-            <div class="grid gap-4 lg:grid-cols-3">
+            <div class="grid items-stretch gap-6 lg:grid-cols-3">
                 <div class="lg:col-span-2">
                     <HourOfDay
                         days={store.days}

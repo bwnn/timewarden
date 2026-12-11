@@ -4,6 +4,8 @@ import { formatCountdown, formatDuration } from '$core/format';
 import { untilLabel } from '../ui/block';
 import Button from '../ui/components/Button.svelte';
 import Card from '../ui/components/Card.svelte';
+import Icon from '../ui/components/Icon.svelte';
+import Stat from '../ui/components/Stat.svelte';
 import Status from '../ui/components/Status.svelte';
 import { AppStore } from '../ui/store.svelte';
 import { blockedView, parseBlockedQuery, ruleDayStats } from './view';
@@ -31,6 +33,11 @@ const headingColour = $derived(
           ? 'text-[var(--focus)]'
           : 'text-[var(--danger)]',
 );
+const wellColour = $derived(
+    view.kind === 'available'
+        ? 'bg-[var(--success-soft)] text-[var(--success)]'
+        : 'bg-[var(--danger-soft)] text-[var(--danger)]',
+);
 
 function closeTab(): void {
     void (async () => {
@@ -54,13 +61,16 @@ onMount(() => {
 onDestroy(() => store.destroy());
 </script>
 
-<main
-    class="flex min-h-screen items-start justify-center bg-[var(--surface)] p-4 text-[var(--text)]"
->
+<main class="flex min-h-screen items-center justify-center bg-[var(--bg)] p-4 text-[var(--text)]">
     <div class="w-full max-w-md py-8">
         <Status loading={store.loading} error={store.error} onretry={() => store.load()}>
             <div class="text-center">
-                <h1 class="text-2xl font-bold {headingColour}">{view.copy.heading}</h1>
+                <div
+                    class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full {wellColour}"
+                >
+                    <Icon name={view.kind === 'available' ? 'check' : 'ban'} size={24} />
+                </div>
+                <h1 class="text-2xl font-semibold {headingColour}">{view.copy.heading}</h1>
                 <p class="mt-2 text-sm text-[var(--text-muted)]">{view.copy.explanation}</p>
 
                 {#if view.kind === 'blocked'}
@@ -84,40 +94,34 @@ onDestroy(() => store.destroy());
 
             {#if view.kind !== 'unknown'}
                 <div class="mt-6">
-                    <Card title="Today">
-                        <dl class="flex items-center justify-between gap-4 text-sm">
-                            <div class="text-center">
-                                <dt class="text-[11px] text-[var(--text-muted)]">Used</dt>
-                                <dd class="font-semibold tabular-nums">
-                                    {formatDuration(stats.usedSeconds, 'long')}
-                                </dd>
-                            </div>
-                            <div class="text-center">
-                                <dt class="text-[11px] text-[var(--text-muted)]">Visits</dt>
-                                <dd class="font-semibold tabular-nums">{stats.visits}</dd>
-                            </div>
-                            <div class="text-center">
-                                <dt class="text-[11px] text-[var(--text-muted)]">Sessions</dt>
-                                <dd class="font-semibold tabular-nums">{stats.sessions}</dd>
-                            </div>
+                    <Card>
+                        <dl class="grid grid-cols-3 gap-4 text-center">
+                            <Stat
+                                label="Used"
+                                value={formatDuration(stats.usedSeconds, 'long')}
+                                size="md"
+                            />
+                            <Stat label="Visits" value={String(stats.visits)} size="md" />
+                            <Stat label="Sessions" value={String(stats.sessions)} size="md" />
                         </dl>
                     </Card>
                 </div>
             {/if}
 
-            <div class="mt-6 flex gap-3">
+            <div class="mt-6 grid gap-3 sm:auto-cols-fr sm:grid-flow-col">
                 {#if view.kind === 'available' && query.originalUrl}
-                    <a
-                        href={query.originalUrl}
-                        class="inline-flex flex-1 cursor-pointer items-center justify-center rounded-md bg-[var(--primary)] px-3 py-2 text-sm font-medium text-[var(--surface)] transition-colors hover:bg-[var(--primary-strong)]"
-                    >
-                        Go back to the page
-                    </a>
+                    <div class="min-w-0">
+                        <Button href={query.originalUrl} block>Go back to the page</Button>
+                    </div>
                 {/if}
-                <Button variant="secondary" class="flex-1" onclick={closeTab}>Close tab</Button>
-                <Button variant="secondary" class="flex-1" onclick={openDashboard}>
-                    Open dashboard
-                </Button>
+                <div class="min-w-0">
+                    <Button variant="secondary" block onclick={closeTab}>Close tab</Button>
+                </div>
+                <div class="min-w-0">
+                    <Button variant="secondary" block onclick={openDashboard}
+                        >Open dashboard</Button
+                    >
+                </div>
             </div>
 
             <p class="mt-8 text-center text-xs text-[var(--text-muted)]">TimeWarden</p>

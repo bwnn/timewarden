@@ -12,13 +12,13 @@ let { bar, left }: Props = $props();
 </script>
 
 <div
-    class="pointer-events-none absolute top-1 z-10 w-52 -translate-x-1/2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-xs shadow-lg"
+    class="pointer-events-none absolute top-1 z-10 w-52 -translate-x-1/2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs shadow-lg"
     style:left="{left}%"
     aria-hidden="true"
 >
     <p class="font-semibold text-[var(--text)]">{bar.label}</p>
     <p class="text-[var(--text-muted)]">{formatDuration(bar.totalSeconds, 'long')}</p>
-    <ul class="mt-1 space-y-0.5">
+    <ul class="mt-1 space-y-1">
         {#each bar.segments.filter((segment) => segment.seconds > 0) as segment (segment.id)}
             <li class="flex items-center justify-between gap-2">
                 <span class="flex min-w-0 items-center gap-1.5">
