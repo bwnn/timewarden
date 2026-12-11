@@ -94,12 +94,6 @@ onDestroy(() => store.destroy());
                 {status}
                 now={store.now}
             />
-            <ExemptControl
-                tabId={site.tabId}
-                ruleId={site.ruleId}
-                view={exemption}
-                allowanceLeftSeconds={store.evaluation.exemptLeftSeconds}
-            />
         {:else}
             <section class="border-b border-[var(--border)] px-4 py-6">
                 <div class="flex flex-col items-center gap-2 text-center">
@@ -116,6 +110,15 @@ onDestroy(() => store.destroy());
         {/if}
 
         <FocusPanel focus={store.evaluation.focus} now={store.now} />
+
+        {#if rule && status}
+            <ExemptControl
+                tabId={site.tabId}
+                ruleId={site.ruleId}
+                view={exemption}
+                allowanceLeftSeconds={store.evaluation.exemptLeftSeconds}
+            />
+        {/if}
 
         <RuleList config={store.config} evaluation={store.evaluation} currentRuleId={site.ruleId} />
     </Status>
