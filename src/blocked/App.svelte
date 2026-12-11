@@ -92,13 +92,14 @@ onDestroy(() => store.destroy());
             {#if view.kind !== 'unknown'}
                 <div class="mt-6">
                     <Card>
-                        <dl class="grid grid-cols-3 gap-4 text-center">
+                        <dl class="grid grid-cols-2 gap-4 text-center sm:grid-cols-4">
                             <Stat
                                 label="Used"
                                 value={formatDuration(stats.usedSeconds, 'long')}
                                 size="md"
                             />
                             <Stat label="Visits" value={String(stats.visits)} size="md" />
+                            <Stat label="Blocked" value={String(stats.blocked)} size="md" />
                             <Stat label="Sessions" value={String(stats.sessions)} size="md" />
                         </dl>
                     </Card>

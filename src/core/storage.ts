@@ -104,7 +104,7 @@ export function onStorageChange(callback: (change: StorageChangeSet) => void): (
 }
 
 export function emptyDay(date: string): Day {
-    return { date, exemptSeconds: 0, rules: [], sessions: [] };
+    return { date, exemptSeconds: 0, rules: [], sessions: [], visits: [] };
 }
 
 /** A rule's empty counters, with today's limits snapshotted from the rule. */
@@ -113,8 +113,6 @@ export function emptyRuleDay(rule: Rule): RuleDay {
         ruleId: rule.id,
         dailyLimitSeconds: rule.dailyLimitSeconds,
         weeklyLimitSeconds: rule.weeklyLimitSeconds,
-        visits: 0,
-        blocks: 0,
         notified: [],
     };
 }

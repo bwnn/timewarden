@@ -12,6 +12,7 @@ import type {
     Session,
     Settings,
     Threshold,
+    Visit,
 } from '../core/model';
 
 /** Local wall-clock timestamp; months are 1-based. */
@@ -49,9 +50,16 @@ export function makeRuleDay(ruleId = 'rule-1', overrides: Partial<RuleDay> = {})
         ruleId,
         dailyLimitSeconds: 600,
         weeklyLimitSeconds: null,
-        visits: 0,
-        blocks: 0,
         notified: [],
+        ...overrides,
+    };
+}
+
+export function makeVisit(overrides: Partial<Visit> = {}): Visit {
+    return {
+        at: 0,
+        url: 'https://example.com/',
+        ruleIds: ['rule-1'],
         ...overrides,
     };
 }
@@ -68,6 +76,7 @@ export function makeSession(
 export interface MakeDayOptions {
     rules?: RuleDay[];
     sessions?: Session[];
+    visits?: Visit[];
     exemptSeconds?: number;
 }
 
@@ -77,6 +86,7 @@ export function makeDay(date: string, options: MakeDayOptions = {}): Day {
         exemptSeconds: options.exemptSeconds ?? 0,
         rules: options.rules ?? [],
         sessions: options.sessions ?? [],
+        visits: options.visits ?? [],
     };
 }
 

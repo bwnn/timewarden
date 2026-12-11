@@ -182,20 +182,20 @@ function evaluateRule(
     } else if (exhausted) {
         block = cappedByWeekly
             ? {
-                  reason: 'weekly',
+                  reason: 'weeklyLimit',
                   until: nextWeekResetMs(
                       now,
                       config.settings.resetTime,
                       config.settings.weekStartDay,
                   ),
               }
-            : { reason: 'limit', until: nextResetMs(now, config.settings.resetTime) };
+            : { reason: 'dailyLimit', until: nextResetMs(now, config.settings.resetTime) };
     }
 
     // Grace shields only the budget reasons: schedule and focus still apply.
     if (!block && rule.blockedHours.length > 0) {
         const window = isInBlockWindow(rule.blockedHours, new Date(now));
-        if (window.active) block = { reason: 'schedule', until: window.endsAt.getTime() };
+        if (window.active) block = { reason: 'blockedHours', until: window.endsAt.getTime() };
     }
     if (!block && focus) block = { reason: 'focus', until: focus.endsAt };
 

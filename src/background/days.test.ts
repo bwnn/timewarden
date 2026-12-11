@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addDays } from '../core/periods';
 import { HISTORY_KEY, loadToday, saveHistory, saveToday, TODAY_KEY } from '../core/storage';
-import { at, makeDay, makeRule, makeSession } from '../test/factories';
+import { at, makeDay, makeRule, makeSession, makeVisit } from '../test/factories';
 import { installFakeBrowser } from '../test/fake-browser';
 import { DayStore } from './days';
 
@@ -71,8 +71,6 @@ describe('DayStore', () => {
                 ruleId: 'rule-1',
                 dailyLimitSeconds: 600,
                 weeklyLimitSeconds: null,
-                visits: 0,
-                blocks: 0,
                 notified: [],
             },
         ]);
@@ -107,11 +105,13 @@ describe('DayStore', () => {
         const days = store();
         await days.load('2026-01-05');
 
-        days.ruleDay('2026-01-05', makeRule()).visits += 1;
+        const rule = makeRule();
+        days.addVisit(makeVisit({ url: 'https://example.com/watch?x=1#top' }), [rule]);
         await days.persist();
 
         expect(fake.storageData.has(TODAY_KEY)).toBe(true);
         expect(fake.storageData.has(HISTORY_KEY)).toBe(false);
-        expect((await loadToday())?.rules[0]?.visits).toBe(1);
+        expect((await loadToday())?.visits[0]?.url).toBe('https://example.com/watch?x=1#top');
+        expect((await loadToday())?.rules[0]?.ruleId).toBe(rule.id);
     });
 });

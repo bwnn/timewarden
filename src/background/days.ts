@@ -8,7 +8,7 @@
  */
 
 import { MAX_HISTORY_DAYS } from '../core/defaults';
-import type { Day, Rule, RuleDay, Session } from '../core/model';
+import type { Day, Rule, RuleDay, Session, Visit } from '../core/model';
 import { addDays, dayFor, dayStartMs } from '../core/periods';
 import {
     emptyDay,
@@ -79,6 +79,16 @@ export class DayStore {
 
     existingRuleDay(date: string, ruleId: string): RuleDay | null {
         return this.get(date)?.rules.find((candidate) => candidate.ruleId === ruleId) ?? null;
+    }
+
+    /**
+     * Append a navigation to today, snapshotting a RuleDay for every entered
+     * rule. Visits only ever go to today: a navigation cannot predate a reset.
+     */
+    addVisit(visit: Visit, entered: readonly Rule[]): void {
+        this.today.visits.push(visit);
+        for (const rule of entered) this.ruleDay(this.today.date, rule);
+        this.mark(this.today.date);
     }
 
     /**

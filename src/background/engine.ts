@@ -24,7 +24,7 @@ import {
     type CommandResult,
     parseCommand,
 } from '../core/messages';
-import type { BlockReason, Config, OpenSession, Rule, Runtime, TrackReason } from '../core/model';
+import type { Config, OpenSession, Rule, Runtime, TrackReason, Visit } from '../core/model';
 import { dueNotifications, graceMessage } from '../core/notify';
 import { addDays, dayFor, dayStartMs, nextResetMs } from '../core/periods';
 import { matchingRules, rulesForUrl } from '../core/rules';
@@ -72,10 +72,6 @@ const SESSION_MARKER_KEY = 'engineSession';
  */
 const MAX_RESUME_GAP_MS = 5 * 60_000;
 
-function isBudgetBlock(reason: BlockReason | undefined): boolean {
-    return reason === 'limit' || reason === 'weekly';
-}
-
 function notificationId(ruleId: string, keys: readonly string[]): string {
     return `tw:${ruleId}:${keys.join('+')}`;
 }
@@ -91,13 +87,6 @@ export class Engine {
     private today = '';
     private runtimeDirty = false;
 
-    /**
-     * Rule ids blocked by their budget (limit or weekly) as of the last
-     * reconcile; counts each budget block start once. Schedule and focus
-     * blocks are not counted: they say nothing about usage, and recording
-     * them would create day entries that snapshot limits early.
-     */
-    private blockedRules = new Set<string>();
     private tickAt: number | null = null;
     private lastBadge: BadgeState | null = null;
     private badgeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -161,8 +150,7 @@ export class Engine {
 
             if (typeof changeInfo.url === 'string' && after && after !== before) {
                 await this.rolloverIfNeeded(now);
-                this.countVisits(before, after);
-                await this.redirectIfBlocked(tabId, now);
+                await this.recordVisit(tabId, before, after, now);
             }
 
             await this.reconcile(now);
@@ -293,9 +281,6 @@ export class Engine {
         this.tracker.setIdle(idle !== 'active');
         await this.tracker.recover();
 
-        // Seed the blocked set so a block that outlived the last page is not
-        // counted as a new block start.
-        this.blockedRules = this.blockedRuleIds(now);
         this.effects.schedulePeriodicAlarm(FLUSH_ALARM, FLUSH_PERIOD_MINUTES);
         // The tick alarm belongs to this page's evaluation; reconcile re-arms it.
         await this.effects.clearAlarm(TICK_ALARM);
@@ -358,10 +343,10 @@ export class Engine {
 
         for (let pass = 0; pass < MAX_RECONCILE_PASSES; pass += 1) {
             const trackingChanged = this.applyTracking(this.evaluate(now), now);
-            const blocksChanged = await this.applyBlocks(now);
+            await this.redirectBlockedTabs(this.evaluate(now));
             this.applyNotifications(this.evaluate(now));
             const exemptionChanged = this.applyExemption(now);
-            if (!trackingChanged && !blocksChanged && !exemptionChanged) break;
+            if (!trackingChanged && !exemptionChanged) break;
         }
 
         await this.persist();
@@ -377,15 +362,6 @@ export class Engine {
             runtime: this.runtime,
             now,
         });
-    }
-
-    private blockedRuleIds(now: number): Set<string> {
-        const ev = this.evaluate(now);
-        const ids = new Set<string>();
-        for (const status of Object.values(ev.rules)) {
-            if (isBudgetBlock(status.block?.reason)) ids.add(status.ruleId);
-        }
-        return ids;
     }
 
     private clearExpiredFocus(now: number): void {
@@ -411,7 +387,7 @@ export class Engine {
         for (const ruleId of ruleIds) {
             const status = ev.rules[ruleId];
             const reason = status?.block?.reason;
-            if (reason !== 'limit' && reason !== 'weekly') continue;
+            if (reason !== 'dailyLimit' && reason !== 'weeklyLimit') continue;
             if (this.runtime.grace.some((entry) => entry.ruleId === ruleId)) continue;
 
             this.runtime.grace.push({
@@ -531,28 +507,6 @@ export class Engine {
         // Keep the exemption allowance current for the UI and for a restart;
         // the tab keeps charging from the new anchor.
         this.flushExemption(now, true);
-    }
-
-    /** Step 4 (blocks): count new block starts and redirect blocked tabs. */
-    private async applyBlocks(now: number): Promise<boolean> {
-        const ev = this.evaluate(now);
-        const blockedNow = new Set<string>();
-        let changed = false;
-
-        for (const status of Object.values(ev.rules)) {
-            if (!isBudgetBlock(status.block?.reason)) continue;
-            blockedNow.add(status.ruleId);
-            if (this.blockedRules.has(status.ruleId)) continue;
-
-            const rule = this.ruleById(status.ruleId);
-            if (!rule) continue;
-            this.store.ruleDay(this.today, rule).blocks += 1;
-            changed = true;
-        }
-
-        this.blockedRules = blockedNow;
-        await this.redirectBlockedTabs(ev);
-        return changed;
     }
 
     private async redirectBlockedTabs(ev: Evaluation): Promise<void> {
@@ -685,7 +639,6 @@ export class Engine {
             if (rule) this.store.ruleDay(next, rule);
         }
         this.runtime.open = reopened;
-        this.blockedRules = new Set();
 
         await this.store.persist();
     }
@@ -710,24 +663,41 @@ export class Engine {
     // Navigation
     // ---------------------------------------------------------------------
 
-    /** A visit is a move into a rule the tab was not in before. */
-    private countVisits(beforeUrl: string, afterUrl: string): void {
+    /**
+     * A navigation is a move into a rule the tab was not in before. Record one
+     * Visit for it (the full URL, query and fragment kept) and redirect it to
+     * the blocked page when the new URL is blocked. A navigation that enters
+     * no rule is not logged (but is still redirected when blocked), and one
+     * navigation logs at most one Visit.
+     */
+    private async recordVisit(
+        tabId: number,
+        beforeUrl: string,
+        afterUrl: string,
+        now: number,
+    ): Promise<void> {
         const before = new Set(matchingRules(beforeUrl, this.config.rules).map((rule) => rule.id));
-        for (const rule of matchingRules(afterUrl, this.config.rules)) {
-            if (before.has(rule.id)) continue;
-            this.store.ruleDay(this.today, rule).visits += 1;
-        }
-    }
-
-    private async redirectIfBlocked(tabId: number, now: number): Promise<void> {
-        const url = this.tracker.urlOf(tabId);
-        if (!url || !isHttpUrl(url)) return;
+        const entered = matchingRules(afterUrl, this.config.rules).filter(
+            (rule) => !before.has(rule.id),
+        );
 
         // In-memory evaluation only: a navigation must not wait on storage.
-        const blocked = isUrlBlocked(url, this.config, this.evaluate(now));
-        if (!blocked) return;
+        const blocked = isUrlBlocked(afterUrl, this.config, this.evaluate(now));
+        if (entered.length > 0) {
+            const visit: Visit = {
+                at: now,
+                url: afterUrl,
+                ruleIds: entered.map((rule) => rule.id),
+            };
+            if (blocked) visit.blocked = { ruleId: blocked.rule.id, reason: blocked.reason };
+            this.store.addVisit(visit, entered);
+        }
 
-        const target = await this.effects.redirectToBlocked(tabId, blocked.rule.id, url);
+        // Redirect even without a new visit: a rule the tab was already in can
+        // have become blocked since the last reconcile.
+
+        if (!blocked || !isHttpUrl(afterUrl)) return;
+        const target = await this.effects.redirectToBlocked(tabId, blocked.rule.id, afterUrl);
         if (!target) return;
         const tab = this.tracker.tab(tabId);
         if (tab) this.tracker.setTab(tabId, { ...tab, url: target });
@@ -893,7 +863,6 @@ export class Engine {
             this.today = await this.store.load(this.today);
         }
 
-        this.blockedRules = this.blockedRuleIds(now);
         await this.reconcile(now);
 
         const days = includeDays ? (backup.history?.length ?? 0) : this.store.days().length;

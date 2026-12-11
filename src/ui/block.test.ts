@@ -4,7 +4,7 @@ import { BLOCK_COPY, GENERIC_BLOCK_COPY, untilLabel } from './block';
 
 describe('block copy', () => {
     it('has a heading, explanation and short label for every reason', () => {
-        for (const reason of ['limit', 'weekly', 'schedule', 'focus'] as const) {
+        for (const reason of ['dailyLimit', 'weeklyLimit', 'blockedHours', 'focus'] as const) {
             const copy = BLOCK_COPY[reason];
             expect(copy.heading.length).toBeGreaterThan(0);
             expect(copy.explanation.length).toBeGreaterThan(0);

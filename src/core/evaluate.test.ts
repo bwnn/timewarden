@@ -69,7 +69,7 @@ describe('budgets', () => {
         const ev = evaluate({ config: makeConfig([rule]), days, runtime: makeRuntime(), now: NOW });
 
         expect(ev.rules['rule-1'].block).toEqual({
-            reason: 'limit',
+            reason: 'dailyLimit',
             until: at(2026, 1, 17, 0, 0),
         });
         expect(ev.rules['rule-1'].remainingTodaySeconds).toBe(0);
@@ -100,7 +100,7 @@ describe('budgets', () => {
         expect(status.cappedByWeekly).toBe(true);
         expect(status.remainingTodaySeconds).toBe(0);
         expect(status.remainingWeekSeconds).toBe(0);
-        expect(status.block).toEqual({ reason: 'weekly', until: at(2026, 1, 19, 0, 0) });
+        expect(status.block).toEqual({ reason: 'weeklyLimit', until: at(2026, 1, 19, 0, 0) });
     });
 
     it('uses the day snapshot even when the config limit was raised', () => {
@@ -116,7 +116,7 @@ describe('budgets', () => {
 
         expect(status.dailyLimitSeconds).toBe(600);
         expect(status.todayBudgetSeconds).toBe(600);
-        expect(status.block?.reason).toBe('limit');
+        expect(status.block?.reason).toBe('dailyLimit');
     });
 
     it('shares one budget across all patterns of a rule', () => {
@@ -126,7 +126,7 @@ describe('budgets', () => {
 
         expect(Object.keys(ev.rules)).toEqual(['rule-1']);
         expect(ev.rules['rule-1'].usedTodaySeconds).toBe(600);
-        expect(ev.rules['rule-1'].block?.reason).toBe('limit');
+        expect(ev.rules['rule-1'].block?.reason).toBe('dailyLimit');
     });
 
     it('counts in-flight time from every open stretch', () => {
@@ -159,7 +159,7 @@ describe('budgets', () => {
 
         expect(status.usedTodaySeconds).toBe(610);
         expect(status.tracking).toBe('focused');
-        expect(status.block?.reason).toBe('limit');
+        expect(status.block?.reason).toBe('dailyLimit');
     });
 
     it('counts time on a URL matched by two rules toward both', () => {
@@ -259,7 +259,7 @@ describe('grace', () => {
 
         expect(ev.rules['rule-1'].grace).not.toBeNull();
         expect(ev.rules['rule-1'].block).toEqual({
-            reason: 'schedule',
+            reason: 'blockedHours',
             until: at(2026, 1, 16, 17, 0),
         });
     });
@@ -293,7 +293,7 @@ describe('grace', () => {
             now: NOW,
         });
 
-        expect(ev.rules['rule-1'].block?.reason).toBe('limit');
+        expect(ev.rules['rule-1'].block?.reason).toBe('dailyLimit');
         expect(ev.rules['rule-1'].grace).toBeNull();
     });
 });
@@ -432,7 +432,7 @@ describe('day rollover at a custom reset time', () => {
         expect(ev.today).toBe('2026-01-15');
         expect(ev.rules['rule-1'].usedTodaySeconds).toBe(600);
         expect(ev.rules['rule-1'].block).toEqual({
-            reason: 'limit',
+            reason: 'dailyLimit',
             until: at(2026, 1, 16, 4, 0),
         });
     });
@@ -515,7 +515,7 @@ describe('isUrlBlocked', () => {
 
         expect(isUrlBlocked('https://youtube.com/shorts/x', config, ev)).toEqual({
             rule: shorts,
-            reason: 'limit',
+            reason: 'dailyLimit',
         });
     });
 
@@ -533,7 +533,7 @@ describe('isUrlBlocked', () => {
 
         expect(isUrlBlocked('https://youtube.com/shorts/x', config, ev)).toEqual({
             rule: broad,
-            reason: 'limit',
+            reason: 'dailyLimit',
         });
     });
 
@@ -558,7 +558,7 @@ describe('isUrlBlocked', () => {
 
         expect(isUrlBlocked('https://scheduled.com/x', config, ev)).toEqual({
             rule: scheduled,
-            reason: 'schedule',
+            reason: 'blockedHours',
         });
     });
 });

@@ -29,13 +29,13 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 - **One global reset time** -- the daily and weekly counters reset at the time you choose
 - **Exempt this page** -- exempt the current tab after a short countdown, charged to a global daily allowance
 - **Grace period** -- a final warning window before hard-blocking a rule
-- **Blocking page** -- one "Time's Up" layout for limits, weekly budgets, blocked hours and focus, with today's stats
+- **Blocking page** -- one "Time's Up" layout for daily limits, weekly limits, blocked hours and focus, with today's used time, visits, blocked attempts and sessions
 - **Notifications** -- a master switch, default daily/weekly thresholds and per-rule overrides, using percentages or time left; two identical thresholds in one list are rejected
 - **Toolbar badge** -- live remaining time, block state, focus countdown or exemption countdown
 - **Destructive action confirmation** -- disabling or deleting a rule with activity today requires typing its name
 - **Revert changes** -- undo unsaved edits in settings with a single click
 - **Backup and restore** -- export rules and settings with or without usage history, import after a validated preview
-- **Dashboard** -- history for the last 7, 14 or 30 days: total and per-day averages, days within budget, a stacked daily chart with a table view, a sortable per-rule table with rule ids and expandable per-site breakdowns, an hour-of-day heatmap and exempt time
+- **Dashboard** -- history for the last 7, 14 or 30 days: total and per-day averages, days within budget, a stacked daily chart with a table view, a sortable per-rule table with rule ids and expandable per-site and blocked-by-reason breakdowns, an hour-of-day heatmap and exempt time
 - **Dark mode** -- light, dark, or system-preference with class-based toggling
 - **Keyboard accessibility** -- focus-visible styles, ARIA roles, reduced-motion support
 
@@ -60,7 +60,8 @@ fragments, other wildcards and IPv6 are not supported. IPv4 hosts and
 Two semantics rules apply:
 
 1. **Tracking** -- time on a URL counts toward EVERY enabled rule whose
-   patterns match it, and a visit counts for every matching rule. With a
+   patterns match it, and a navigation that enters several rules logs them all
+   in one visit. With a
    `youtube.com` rule (one hour) and a
    `youtube.com/shorts` rule (15 minutes), a minute on Shorts uses a minute of
    both budgets, while a minute on `/watch` uses only the first. Each rule
@@ -168,19 +169,33 @@ Limit changes take effect at the next reset. The first time a rule records
 activity on a day it snapshots the limits in force for that day, so editing a
 limit never changes the day in progress.
 
+### Visit log
+
+Every navigation that enters a rule the previous URL did not match is logged on
+that day as one visit: the full URL navigated to (query and fragment included),
+the timestamp, and the ids of the rules it entered, most specific first. Moving
+within a rule (`/watch?v=1` to `/watch?v=2`) logs nothing, and one navigation
+logs at most one visit. A blocked navigation still logs the visit, marked with
+the blocking rule and reason, so it counts as a blocked attempt rather than a
+successful visit; returning from the blocked page to the site logs a fresh
+visit. The URLs are stored locally with the rest of the usage history and are
+included in backups that export history.
+
 ### Dashboard
 
 The dashboard is the history view; live detail for the page you are on stays in
 the popup. It reads the same storage as every other page and includes today's
 in-flight time. A range selector switches between the last 7, 14 and 30 days.
-Every number is derived from the stored session ranges and per-rule day entries:
-daily and per-site time, hour-of-day totals, session counts and longest
-sessions.
+Every number is derived from the stored session ranges, visits and per-rule day
+entries: daily and per-site time, hour-of-day totals, session counts, longest
+sessions, visits and blocked attempts.
 
 - **Summary** -- total tracked time, the average per day (over every day in the
   range, including days without activity), days within budget ("6 of 7 days":
-  every rule that had activity stayed within the daily limit it snapshotted
-  that day) and the number of budget blocks in the range.
+  every rule stayed under the daily limit it snapshotted that day, allowing one
+  second of rounding, and no visit that day was blocked by a daily or weekly
+  limit) and the number of budget blocks (daily or weekly limit blocked
+  attempts) in the range.
 - **Daily chart** -- one stacked bar per day, one segment per rule. The four
   rules with the most time in the range get the first four chart colours and
   everything else is summed as "Other". Round gridline steps give the Y axis,
@@ -190,13 +205,16 @@ sessions.
   an HTML table.
 - **Rules table** -- one row per configured rule, plus deleted rules that still
   have history ("Deleted rule" with the old id). Columns cover the range total,
-  average per day, sessions, longest session, visits, budget blocks and a meter
-  for today's use against today's budget while the rule is enabled. The **id**
+  average per day, sessions, longest session, successful visits, blocked
+  attempts and a meter for today's use against today's budget while the rule is
+  enabled. The **id**
   column shows the first eight characters of the rule id, keeps the full id in a
   tooltip and copies it to the clipboard: rule ids key every session and
   per-rule day entry in storage, the backup file and the blocked-page URL, so
   this is the debugging handle. Expand a row for the per-site totals and their
-  share of the rule's time; click **Total** or **Name** to sort.
+  share of the rule's time, plus a one-line breakdown of blocked attempts by
+  reason ("Blocked: 3 daily limit · 1 blocked hours") when there are any; click
+  **Total** or **Name** to sort.
 - **Time of day** -- a 24-column heatmap of the range, summed over all rules or
   filtered to one rule, with a toggle between tracked time and session starts.
   Every column has a screen-reader label.
@@ -212,7 +230,8 @@ A backup is compact JSON with the shape
 `{ exportedAt, rules, settings, history? }`. There is no format or version
 marker: import validates the whole file and rejects anything that does not
 match. Exporting can include usage history; `history` holds the finished days
-and today, oldest first. Importing shows a preview first (rule count, day count
+and today, oldest first, including each day's visits (with their full URLs).
+Importing shows a preview first (rule count, day count
 and export date) and, on confirmation, replaces the config and, with "replace
 usage history" ticked, the stored days: the backup's day for today becomes
 `today`, earlier days become `history`, and anything outside the kept range is
@@ -223,16 +242,16 @@ imported.**
 
 When several reasons apply at once, the blocked page shows the strongest one:
 
-1. `limit` -- the rule's daily budget (until the next daily reset)
-2. `weekly` -- its weekly budget (until the next week start)
-3. `schedule` -- a blocked-hours window (until the window ends)
+1. `dailyLimit` -- the rule's daily budget (until the next daily reset)
+2. `weeklyLimit` -- its weekly budget (until the next week start)
+3. `blockedHours` -- a blocked-hours window (until the window ends)
 4. `focus` -- an active focus session (until it ends)
 
 The page shows when the block lifts and a countdown to it: a ticking clock
 under a day ("2:05:09"), days and hours beyond that ("2d 22h").
 
-A grace period only shields the budget reasons, `limit` and `weekly`. Blocked
-hours and focus mode are never delayed by grace. Grace starts at most once per
+A grace period only shields the budget reasons, `dailyLimit` and `weeklyLimit`.
+Blocked hours and focus mode are never delayed by grace. Grace starts at most once per
 rule per day, while the rule is being tracked, and never runs past the next
 daily reset.
 
@@ -367,7 +386,8 @@ timewarden/
 The background is an MV3 event page. `background/index.ts` registers every
 listener once and forwards events to `engine.ts`, which owns one serialized
 command queue and a single in-memory state. After every command it reconciles
-tracking, grace, blocks, notifications, exemption, badge and the next alarm.
+tracking, grace, blocked tabs, notifications, exemption, badge and the next
+alarm.
 The background is the only writer of `runtime`, `today` and `history`; the
 settings page is the only UI writer of `config`. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.

@@ -9,6 +9,7 @@ import {
     makeRuleDay,
     makeRuntime,
     makeSession,
+    makeVisit,
 } from '../test/factories';
 import {
     buildDailyChart,
@@ -77,15 +78,37 @@ describe('buildRuleRows', () => {
     const rule = makeRule();
     const config = makeConfig([rule, makeRule({ id: 'rule-2', name: 'Other' })]);
 
-    it('sums the range, blocks and today, including in-flight time exactly once', () => {
+    it('sums the range, visits and blocked attempts including in-flight time exactly once', () => {
         const days = [
             makeDay('2026-01-14', {
-                rules: [makeRuleDay('rule-1', { blocks: 1, visits: 3 })],
+                rules: [makeRuleDay('rule-1')],
                 sessions: [sessionOn('2026-01-14', 'rule-1', 9, 0, 100)],
+                visits: [
+                    makeVisit({ at: 1, ruleIds: ['rule-1'] }),
+                    makeVisit({ at: 2, ruleIds: ['rule-1'] }),
+                    makeVisit({ at: 3, ruleIds: ['rule-1'] }),
+                    makeVisit({
+                        at: 4,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                    }),
+                ],
             }),
             makeDay(TODAY, {
-                rules: [makeRuleDay('rule-1', { blocks: 2 })],
+                rules: [makeRuleDay('rule-1')],
                 sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 280)],
+                visits: [
+                    makeVisit({
+                        at: 5,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'weeklyLimit' },
+                    }),
+                    makeVisit({
+                        at: 6,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'weeklyLimit' },
+                    }),
+                ],
             }),
         ];
         const runtime = makeRuntime({ open: [openSession('rule-1', 20)] });
@@ -99,7 +122,11 @@ describe('buildRuleRows', () => {
         expect(first?.todaySeconds).toBe(300);
         expect(first?.totalSeconds).toBe(400);
         expect(first?.averageSeconds).toBeCloseTo(400 / 7);
-        expect(first?.blocks).toBe(3);
+        expect(first?.blocked).toBe(3);
+        expect(first?.blockedByReason).toEqual([
+            { reason: 'dailyLimit', count: 1 },
+            { reason: 'weeklyLimit', count: 2 },
+        ]);
         expect(first?.sessions).toBe(3);
         expect(first?.visits).toBe(3);
         expect(first?.longestSessionSeconds).toBe(280);
@@ -157,13 +184,20 @@ describe('buildRuleRows', () => {
     it('lists deleted rules with their id, after configured rules and sorted by id', () => {
         const days = [
             makeDay(TODAY, {
-                rules: [makeRuleDay('zzz-gone', { visits: 5 }), makeRuleDay('aaa-gone')],
+                rules: [makeRuleDay('zzz-gone'), makeRuleDay('aaa-gone')],
                 sessions: [
                     sessionOn(TODAY, 'zzz-gone', 9, 0, 60, 'gone.example'),
                     sessionOn(TODAY, 'zzz-gone', 9, 10, 60, 'gone.example'),
                     sessionOn(TODAY, 'zzz-gone', 9, 20, 60, 'gone.example'),
                     sessionOn(TODAY, 'zzz-gone', 9, 30, 60, 'gone.example'),
                     sessionOn(TODAY, 'aaa-gone', 9, 0, 60),
+                ],
+                visits: [
+                    makeVisit({ at: 1, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 2, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 3, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 4, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 5, ruleIds: ['zzz-gone'] }),
                 ],
             }),
         ];
@@ -230,7 +264,8 @@ describe('sortRuleRows', () => {
             sessions: 0,
             longestSessionSeconds: 0,
             visits: 0,
-            blocks: 0,
+            blocked: 0,
+            blockedByReason: [],
             todaySeconds: 0,
             todayBudgetSeconds: null,
             bySite: [],
@@ -246,7 +281,8 @@ describe('sortRuleRows', () => {
             sessions: 0,
             longestSessionSeconds: 0,
             visits: 0,
-            blocks: 0,
+            blocked: 0,
+            blockedByReason: [],
             todaySeconds: 0,
             todayBudgetSeconds: null,
             bySite: [],
@@ -262,7 +298,8 @@ describe('sortRuleRows', () => {
             sessions: 0,
             longestSessionSeconds: 0,
             visits: 0,
-            blocks: 0,
+            blocked: 0,
+            blockedByReason: [],
             todaySeconds: 0,
             todayBudgetSeconds: null,
             bySite: [],
@@ -288,15 +325,34 @@ describe('buildSummary', () => {
         makeRule({ id: 'rule-2', name: 'Two' }),
     ]);
 
-    it('totals, averages over all days in range and sums blocks', () => {
+    it('totals, averages over all days in range and sums budget blocks', () => {
         const days = [
             makeDay('2026-01-14', {
-                rules: [makeRuleDay('rule-1', { blocks: 1 })],
+                rules: [makeRuleDay('rule-1')],
                 sessions: [sessionOn('2026-01-14', 'rule-1', 9, 0, 300)],
+                visits: [
+                    makeVisit({
+                        at: 1,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                    }),
+                ],
             }),
             makeDay(TODAY, {
-                rules: [makeRuleDay('rule-1', { blocks: 2 })],
+                rules: [makeRuleDay('rule-1')],
                 sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 60)],
+                visits: [
+                    makeVisit({
+                        at: 2,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'weeklyLimit' },
+                    }),
+                    makeVisit({
+                        at: 3,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'blockedHours' },
+                    }),
+                ],
             }),
         ];
         const evaluation = evaluateDays(config, days);
@@ -306,7 +362,8 @@ describe('buildSummary', () => {
         expect(summary.totalSeconds).toBe(360);
         expect(summary.averageSeconds).toBeCloseTo(360 / 7);
         expect(summary.rangeDays).toBe(7);
-        expect(summary.budgetBlocks).toBe(3);
+        // Only the daily and weekly limit blocks count as budget blocks.
+        expect(summary.budgetBlocks).toBe(2);
     });
 
     it('counts overlapping rules once in the combined total', () => {
@@ -347,16 +404,50 @@ describe('buildSummary', () => {
         expect(buildSummary(config, days, makeRuntime(), evaluation, 2).daysWithinBudget).toBe(1);
     });
 
-    it('treats using exactly the snapshot limit as within budget', () => {
+    it('treats reaching the snapshot limit as outside budget', () => {
         const days = [
-            makeDay('2026-01-15', {
+            makeDay(TODAY, {
                 rules: [makeRuleDay('rule-1')],
-                sessions: [sessionOn('2026-01-15', 'rule-1', 9, 0, 600)],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 600)],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
+
+        expect(buildSummary(config, days, makeRuntime(), evaluation, 1).daysWithinBudget).toBe(0);
+    });
+
+    it('allows one second of rounding under the snapshot limit', () => {
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 598)],
             }),
         ];
         const evaluation = evaluateDays(config, days);
 
         expect(buildSummary(config, days, makeRuntime(), evaluation, 1).daysWithinBudget).toBe(1);
+    });
+
+    it('marks a day outside budget when a budget block landed', () => {
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 60)],
+                visits: [
+                    makeVisit({
+                        at: 1,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                    }),
+                ],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
+
+        const summary = buildSummary(config, days, makeRuntime(), evaluation, 1);
+
+        expect(summary.daysWithinBudget).toBe(0);
+        expect(summary.budgetBlocks).toBe(1);
     });
 
     it("lets today's in-flight time break the budget", () => {

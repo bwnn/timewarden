@@ -102,18 +102,29 @@ export interface Session {
 }
 
 /**
- * What a rule needs per day that sessions can't give. Created the first time
- * the rule has any activity that day.
+ * One navigation into a rule. Only logged when the navigation entered at
+ * least one rule; the URL is stored as navigated, query and fragment included.
+ */
+export interface Visit {
+    /** ms timestamp of the navigation. */
+    at: number;
+    /** The full URL navigated to, query and fragment included. */
+    url: string;
+    /** Rules this navigation entered (matched now, not matched by the previous URL). */
+    ruleIds: string[];
+    /** Present when the navigation was redirected to the blocked page. */
+    blocked?: { ruleId: string; reason: BlockReason };
+}
+
+/**
+ * What a rule needs per day that sessions and visits can't give. Created the
+ * first time the rule has any activity that day.
  */
 export interface RuleDay {
     ruleId: string;
     /** Limits in force for the day; later edits apply from the next reset. */
     dailyLimitSeconds: number;
     weeklyLimitSeconds: number | null;
-    /** Navigations into the rule. */
-    visits: number;
-    /** Times a budget block started. */
-    blocks: number;
     /** "daily:percentUsed:80", "weekly:timeLeft:3600". */
     notified: string[];
 }
@@ -125,6 +136,8 @@ export interface Day {
     rules: RuleDay[];
     /** Closed stretches only; open ones live in `Runtime.open`. */
     sessions: Session[];
+    /** Successful and blocked navigations into a rule, in order. */
+    visits: Visit[];
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +180,7 @@ export interface Runtime {
 }
 
 /** Why an enabled rule currently blocks its sites. */
-export type BlockReason = 'limit' | 'weekly' | 'schedule' | 'focus';
+export type BlockReason = 'dailyLimit' | 'weeklyLimit' | 'blockedHours' | 'focus';
 
 // ---------------------------------------------------------------------------
 // Backup file

@@ -7,6 +7,7 @@ import {
     makeRuleDay,
     makeSession,
     makeSettings,
+    makeVisit,
 } from '../test/factories';
 import { backupToJson, buildBackup, parseBackup, summarizeBackup } from './backup';
 
@@ -16,18 +17,26 @@ const TODAY = '2026-01-16';
 function sampleHistory() {
     return [
         makeDay('2026-01-15', {
-            rules: [
-                makeRuleDay('rule-1', {
-                    visits: 2,
-                    blocks: 1,
-                    notified: ['daily:timeLeft:300'],
+            rules: [makeRuleDay('rule-1', { notified: ['daily:timeLeft:300'] })],
+            sessions: [makeSession('rule-1', NOW - 3_600_000, NOW - 3_500_000)],
+            visits: [
+                makeVisit({
+                    at: NOW - 3_000_000,
+                    url: 'https://example.com/watch?x=1#top',
+                    ruleIds: ['rule-1'],
                 }),
             ],
-            sessions: [makeSession('rule-1', NOW - 3_600_000, NOW - 3_500_000)],
         }),
         makeDay(TODAY, {
-            rules: [makeRuleDay('rule-1', { visits: 1 })],
+            rules: [makeRuleDay('rule-1')],
             sessions: [makeSession('rule-1', NOW - 120_000, NOW)],
+            visits: [
+                makeVisit({
+                    at: NOW - 60_000,
+                    ruleIds: ['rule-1'],
+                    blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                }),
+            ],
             exemptSeconds: 30,
         }),
     ];
@@ -137,16 +146,44 @@ describe('buildBackup / parseBackup', () => {
         if (!result.ok) expect(result.error).toContain('listed twice');
     });
 
-    it('rejects a malformed rule day', () => {
+    it('rejects a visit with an unknown block reason', () => {
         const backup = buildBackup(makeConfig([makeRule()]), sampleHistory(), NOW);
         const raw = JSON.parse(backupToJson(backup)) as {
-            history: Array<{ rules: Array<Record<string, unknown>> }>;
+            history: Array<{ visits: Array<{ blocked?: { reason: string } }> }>;
         };
-        raw.history[0].rules[0].visits = 1.5;
+        (raw.history[1]?.visits[0]?.blocked as { reason: string }).reason = 'nonsense';
 
         const result = parseBackup(JSON.stringify(raw));
         expect(result.ok).toBe(false);
-        if (!result.ok) expect(result.error).toContain('history.0.rules.0.visits');
+        if (!result.ok) expect(result.error).toContain('history.1.visits.0.blocked.reason');
+    });
+
+    it('rejects a visit with a non-string URL', () => {
+        const backup = buildBackup(makeConfig([makeRule()]), sampleHistory(), NOW);
+        const raw = JSON.parse(backupToJson(backup)) as {
+            history: Array<{ visits: Array<Record<string, unknown>> }>;
+        };
+        const visit = raw.history[0]?.visits[0];
+        if (!visit) throw new Error('expected a visit in the sample backup');
+        visit.url = 42;
+
+        const result = parseBackup(JSON.stringify(raw));
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toContain('history.0.visits.0.url');
+    });
+
+    it('requires a visits list in every day', () => {
+        const backup = buildBackup(makeConfig([makeRule()]), sampleHistory(), NOW);
+        const raw = JSON.parse(backupToJson(backup)) as {
+            history: Array<Record<string, unknown>>;
+        };
+        const day = raw.history[0];
+        if (!day) throw new Error('expected a day in the sample backup');
+        delete day.visits;
+
+        const result = parseBackup(JSON.stringify(raw));
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toContain('history.0.visits must be a list');
     });
 
     it('rejects a session that ends before it starts', () => {

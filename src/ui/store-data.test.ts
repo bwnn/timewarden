@@ -117,7 +117,7 @@ describe('evaluateData', () => {
 
         expect(evaluation.today).toBe(TODAY);
         expect(evaluation.rules['rule-1']?.usedTodaySeconds).toBe(610);
-        expect(evaluation.rules['rule-1']?.block?.reason).toBe('limit');
+        expect(evaluation.rules['rule-1']?.block?.reason).toBe('dailyLimit');
     });
 
     it('evaluates the config, runtime and days the store loads from storage', async () => {

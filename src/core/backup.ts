@@ -6,7 +6,7 @@
  * and a backup is rejected as a whole instead of being partially restored.
  */
 
-import type { Backup, Config, Day, RuleDay, Session } from './model';
+import type { Backup, BlockReason, Config, Day, RuleDay, Session, Visit } from './model';
 import { isValidDateString, validateConfig } from './validate';
 
 const NOT_BACKUP = 'This file is not a TimeWarden backup.';
@@ -114,13 +114,45 @@ function parseDay(value: unknown, label: string): Day {
     const sessions = expectArray(day.sessions, `${label}.sessions`).map((value, index) =>
         parseSession(value, `${label}.sessions.${index}`),
     );
+    const visits = expectArray(day.visits, `${label}.visits`).map((value, index) =>
+        parseVisit(value, `${label}.visits.${index}`),
+    );
 
     return {
         date,
         exemptSeconds: expectNumber(day.exemptSeconds, `${label}.exemptSeconds`),
         rules,
         sessions,
+        visits,
     };
+}
+
+const BLOCK_REASONS: ReadonlySet<string> = new Set<BlockReason>([
+    'dailyLimit',
+    'weeklyLimit',
+    'blockedHours',
+    'focus',
+]);
+
+function parseVisit(value: unknown, label: string): Visit {
+    const visit = expectRecord(value, label);
+    const parsed: Visit = {
+        at: expectNumber(visit.at, `${label}.at`),
+        url: expectString(visit.url, `${label}.url`),
+        ruleIds: expectStringArray(visit.ruleIds, `${label}.ruleIds`),
+    };
+    if (visit.blocked === undefined) return parsed;
+
+    const blocked = expectRecord(visit.blocked, `${label}.blocked`);
+    const reason = expectString(blocked.reason, `${label}.blocked.reason`);
+    if (!BLOCK_REASONS.has(reason)) {
+        throw new Error(`${label}.blocked.reason must be one of ${[...BLOCK_REASONS].join(', ')}.`);
+    }
+    parsed.blocked = {
+        ruleId: expectString(blocked.ruleId, `${label}.blocked.ruleId`),
+        reason: reason as BlockReason,
+    };
+    return parsed;
 }
 
 function parseRuleDay(value: unknown, label: string): RuleDay {
@@ -132,8 +164,6 @@ function parseRuleDay(value: unknown, label: string): RuleDay {
         dailyLimitSeconds: expectNumber(ruleDay.dailyLimitSeconds, `${label}.dailyLimitSeconds`),
         weeklyLimitSeconds:
             weekly === null ? null : expectNumber(weekly, `${label}.weeklyLimitSeconds`),
-        visits: expectInteger(ruleDay.visits, `${label}.visits`),
-        blocks: expectInteger(ruleDay.blocks, `${label}.blocks`),
         notified: expectStringArray(ruleDay.notified, `${label}.notified`),
     };
 }
@@ -174,13 +204,6 @@ function expectString(value: unknown, label: string): string {
 function expectNumber(value: unknown, label: string): number {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
         throw new Error(`${label} must be a non-negative number.`);
-    }
-    return value;
-}
-
-function expectInteger(value: unknown, label: string): number {
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-        throw new Error(`${label} must be a non-negative whole number.`);
     }
     return value;
 }

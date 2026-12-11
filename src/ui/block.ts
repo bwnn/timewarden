@@ -19,19 +19,19 @@ export interface BlockCopy {
 }
 
 export const BLOCK_COPY: Record<BlockReason, BlockCopy> = {
-    limit: {
+    dailyLimit: {
         heading: "Time's up for today",
         short: 'Daily limit reached',
         explanation:
             'You have used all of this rule’s time for today. It becomes available again after the next reset.',
     },
-    weekly: {
+    weeklyLimit: {
         heading: 'Weekly allowance used up',
         short: 'Weekly limit reached',
         explanation:
             'This rule has used its allowance for the week. It becomes available again when the week resets.',
     },
-    schedule: {
+    blockedHours: {
         heading: 'Blocked hours',
         short: 'Blocked by a schedule',
         explanation:
@@ -43,6 +43,14 @@ export const BLOCK_COPY: Record<BlockReason, BlockCopy> = {
         explanation:
             'Every rule is blocked while a focus session runs. End the session or wait for it to finish.',
     },
+};
+
+/** Lower-case phrase for a compact breakdown, e.g. "3 daily limit". */
+export const BLOCK_REASON_LABEL: Record<BlockReason, string> = {
+    dailyLimit: 'daily limit',
+    weeklyLimit: 'weekly limit',
+    blockedHours: 'blocked hours',
+    focus: 'focus',
 };
 
 /** Shown when the query string names a rule that no longer exists. */

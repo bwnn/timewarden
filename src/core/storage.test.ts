@@ -87,7 +87,7 @@ describe('days', () => {
 
     it('saves and loads today', async () => {
         const day = makeDay('2026-01-16', {
-            rules: [makeRuleDay('rule-1', { visits: 2 })],
+            rules: [makeRuleDay('rule-1')],
             sessions: [],
             exemptSeconds: 10,
         });
@@ -116,6 +116,7 @@ describe('days', () => {
             date: '2026-01-16',
             rules: [],
             sessions: [],
+            visits: [],
             exemptSeconds: 0,
         });
 
@@ -124,8 +125,6 @@ describe('days', () => {
             ruleId: 'r',
             dailyLimitSeconds: 900,
             weeklyLimitSeconds: 5_000,
-            visits: 0,
-            blocks: 0,
             notified: [],
         });
     });

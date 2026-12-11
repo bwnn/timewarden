@@ -8,6 +8,7 @@ import {
     makeRuleDay,
     makeRuntime,
     makeSession,
+    makeVisit,
 } from '../test/factories';
 import { AVAILABLE_COPY, BLOCK_COPY } from '../ui/block';
 import { blockedView, parseBlockedQuery, ruleDayStats, safeHttpUrl } from './view';
@@ -57,7 +58,7 @@ describe('blockedView', () => {
 
         expect(view.kind).toBe('blocked');
         expect(view.ruleName).toBe('Example');
-        expect(view.copy).toEqual(BLOCK_COPY.limit);
+        expect(view.copy).toEqual(BLOCK_COPY.dailyLimit);
         expect(view.until).toBe(at(2026, 1, 17, 0, 0));
     });
 
@@ -82,10 +83,20 @@ describe('ruleDayStats', () => {
     it('uses the evaluated today total and counts session runs', () => {
         const days = [
             makeDay(TODAY, {
-                rules: [makeRuleDay('rule-1', { visits: 3 })],
+                rules: [makeRuleDay('rule-1')],
                 sessions: [
                     makeSession('rule-1', START, START + 300_000),
                     makeSession('rule-1', START + 300_000, START + 590_000),
+                ],
+                visits: [
+                    makeVisit({ at: START, ruleIds: ['rule-1'] }),
+                    makeVisit({ at: START + 1, ruleIds: ['rule-1'] }),
+                    makeVisit({ at: START + 2, ruleIds: ['rule-1'] }),
+                    makeVisit({
+                        at: START + 3,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                    }),
                 ],
             }),
         ];
@@ -98,7 +109,7 @@ describe('ruleDayStats', () => {
 
         const stats = ruleDayStats(days, evaluation, makeRuntime(), 'rule-1');
 
-        expect(stats).toEqual({ usedSeconds: 590, visits: 3, sessions: 1 });
+        expect(stats).toEqual({ usedSeconds: 590, visits: 3, blocked: 1, sessions: 1 });
     });
 
     it('counts an open stretch as one more run unless it is contiguous', () => {
@@ -154,11 +165,13 @@ describe('ruleDayStats', () => {
         expect(ruleDayStats(days, evaluation, makeRuntime(), 'gone')).toEqual({
             usedSeconds: 60,
             visits: 0,
+            blocked: 0,
             sessions: 1,
         });
         expect(ruleDayStats([], evaluation, makeRuntime(), 'rule-1')).toEqual({
             usedSeconds: 0,
             visits: 0,
+            blocked: 0,
             sessions: 0,
         });
     });

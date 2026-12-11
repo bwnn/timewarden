@@ -14,6 +14,7 @@ import {
     makeSession,
     makeSettings,
     makeThreshold,
+    makeVisit,
 } from '../test/factories';
 import { type FakeBrowser, type FakeTab, installFakeBrowser } from '../test/fake-browser';
 import { createEngine, type Engine } from './engine';
@@ -291,8 +292,8 @@ describe('budget blocks and grace', () => {
         clock = runtime.grace[0]?.endsAt as number;
         await expectEngine().alarm('tick');
 
-        const ruleDay = storedRuleDay(rule.id);
-        expect(ruleDay?.blocks).toBe(1);
+        expect(storedRuleDay(rule.id)?.ruleId).toBe(rule.id);
+        expect(storedDay(TODAY)?.visits).toEqual([]);
         expect(browser.tabMap.get(tab.id as number)?.url).toContain(
             `blocked.html?rule=${rule.id}&url=${encodeURIComponent('https://example.com/')}`,
         );
@@ -309,7 +310,7 @@ describe('budget blocks and grace', () => {
         await expectEngine().reconcileNow();
 
         expect(storedRuntime().open).toEqual([]);
-        expect(storedRuleDay(rule.id)?.blocks).toBe(1);
+        expect(storedDay(TODAY)?.visits).toEqual([]);
         expect(browser.badgeText).toBe('');
     });
 
@@ -378,8 +379,8 @@ describe('budget blocks and grace', () => {
         await expectEngine().alarm('tick');
 
         expect(storedRuntime().open).toEqual([]);
-        // Schedule blocks are not counted as budget blocks.
-        expect(storedRuleDay(rule.id)?.blocks).toBe(0);
+        // A block that starts while the tab sits still is not a navigation.
+        expect(storedDay(TODAY)?.visits).toEqual([]);
         expect(browser.tabMap.get(tab.id as number)?.url).toContain('blocked.html?rule=');
 
         clock = at(2026, 1, 5, 10, 0);
@@ -774,8 +775,147 @@ describe('day rollover', () => {
     });
 });
 
-describe('block counting', () => {
-    it('does not count focus blocks or create day entries for them', async () => {
+describe('visit log', () => {
+    it('logs one visit with the full URL and the entered rule ids', async () => {
+        const rule = makeRule({ patterns: ['example.com'], dailyLimitSeconds: 3_600 });
+        const [tab] = await boot({
+            config: makeConfig([rule]),
+            tabs: [{ url: 'about:blank', active: true }],
+        });
+
+        await navigate(tab.id as number, 'https://example.com/watch?v=1#comments');
+
+        const visits = storedDay(TODAY)?.visits ?? [];
+        expect(visits).toEqual([
+            {
+                at: MONDAY,
+                url: 'https://example.com/watch?v=1#comments',
+                ruleIds: [rule.id],
+            },
+        ]);
+        expect(storedRuleDay(rule.id)?.ruleId).toBe(rule.id);
+    });
+
+    it('logs nothing when moving within the same rule', async () => {
+        const rule = makeRule({ patterns: ['example.com'], dailyLimitSeconds: 3_600 });
+        const [tab] = await boot({
+            config: makeConfig([rule]),
+            tabs: [{ url: 'about:blank', active: true }],
+        });
+
+        await navigate(tab.id as number, 'https://example.com/watch?v=1');
+        await navigate(tab.id as number, 'https://example.com/watch?v=2');
+
+        expect(storedDay(TODAY)?.visits).toHaveLength(1);
+    });
+
+    it('logs only the newly entered rule when a more specific path matches', async () => {
+        const broad = makeRule({
+            id: 'broad',
+            patterns: ['youtube.com'],
+            dailyLimitSeconds: 3_600,
+        });
+        const shorts = makeRule({
+            id: 'shorts',
+            patterns: ['youtube.com/shorts'],
+            dailyLimitSeconds: 3_600,
+        });
+        const [tab] = await boot({
+            config: makeConfig([broad, shorts]),
+            tabs: [{ url: 'about:blank', active: true }],
+        });
+
+        await navigate(tab.id as number, 'https://youtube.com/watch?v=1');
+        await navigate(tab.id as number, 'https://youtube.com/shorts/abc');
+
+        const visits = storedDay(TODAY)?.visits ?? [];
+        expect(visits).toHaveLength(2);
+        expect(visits[1]?.ruleIds).toEqual(['shorts']);
+        expect(storedRuleDay('shorts')?.ruleId).toBe('shorts');
+    });
+
+    it('logs a blocked visit with the daily limit reason and redirects', async () => {
+        const rule = makeRule({ dailyLimitSeconds: 60 });
+        const [tab] = await boot({
+            config: makeConfig([rule]),
+            today: makeDay(TODAY, {
+                rules: [makeRuleDay(rule.id, { dailyLimitSeconds: 60 })],
+                sessions: [makeSession(rule.id, 0, 60_000)],
+            }),
+            tabs: [{ url: 'about:blank', active: true }],
+        });
+
+        await navigate(tab.id as number, 'https://example.com/watch?x=1#frag');
+
+        const visits = storedDay(TODAY)?.visits ?? [];
+        expect(visits).toHaveLength(1);
+        expect(visits[0]?.url).toBe('https://example.com/watch?x=1#frag');
+        expect(visits[0]?.blocked).toEqual({ ruleId: rule.id, reason: 'dailyLimit' });
+        expect(browser.tabMap.get(tab.id as number)?.url).toContain('blocked.html?rule=');
+    });
+
+    it('logs a blocked visit with the weekly limit reason', async () => {
+        const rule = makeRule({ dailyLimitSeconds: 3_600, weeklyLimitSeconds: 60 });
+        const yesterday = '2026-01-04';
+        const [tab] = await boot({
+            config: makeConfig([rule], { weekStartDay: 0 }),
+            history: [
+                makeDay(yesterday, {
+                    sessions: [
+                        makeSession(rule.id, at(2026, 1, 4, 9, 0), at(2026, 1, 4, 9, 0) + 120_000),
+                    ],
+                }),
+            ],
+            tabs: [{ url: 'about:blank', active: true }],
+        });
+
+        await navigate(tab.id as number, 'https://example.com/');
+
+        expect(storedDay(TODAY)?.visits[0]?.blocked).toEqual({
+            ruleId: rule.id,
+            reason: 'weeklyLimit',
+        });
+    });
+
+    it('logs a blocked visit with the blocked hours reason', async () => {
+        clock = at(2026, 1, 5, 9, 30);
+        const rule = makeRule({
+            blockedHours: [{ days: [1], start: '09:00', end: '10:00' }],
+        });
+        const [tab] = await boot({
+            config: makeConfig([rule]),
+            tabs: [{ url: 'about:blank', active: true }],
+        });
+
+        await navigate(tab.id as number, 'https://example.com/');
+
+        expect(storedDay(TODAY)?.visits[0]?.blocked).toEqual({
+            ruleId: rule.id,
+            reason: 'blockedHours',
+        });
+    });
+
+    it('logs a blocked visit with the focus reason', async () => {
+        const rule = makeRule();
+        await boot({
+            config: makeConfig([rule]),
+            tabs: [{ url: 'about:blank', active: true }],
+        });
+        await expectEngine().message({ type: 'focus.start', minutes: 15 });
+
+        const tab = await browser.tabs.create({ url: 'about:blank', active: true });
+        await expectEngine().tabActivated({ tabId: tab.id as number, windowId: 1 });
+        await navigate(tab.id as number, 'https://example.com/');
+
+        expect(storedDay(TODAY)?.visits[0]?.blocked).toEqual({
+            ruleId: rule.id,
+            reason: 'focus',
+        });
+    });
+});
+
+describe('block starts', () => {
+    it('logs no visit and creates no day entry for a rule without activity', async () => {
         const used = makeRule({ id: 'used', patterns: ['example.com'] });
         const untouched = makeRule({ id: 'untouched', patterns: ['other.test'] });
         await boot({
@@ -786,7 +926,7 @@ describe('block counting', () => {
         advance(10);
         await expectEngine().message({ type: 'focus.start', minutes: 30 });
 
-        expect(storedRuleDay('used')?.blocks).toBe(0);
+        expect(storedDay(TODAY)?.visits).toEqual([]);
         expect(storedRuleDay('untouched')).toBeUndefined();
     });
 });
@@ -851,8 +991,18 @@ describe('config changes and import', () => {
                 sessions: [makeSession('imported', 0, 60_000)],
             }),
             makeDay(TODAY, {
-                rules: [makeRuleDay('imported', { visits: 4 })],
+                rules: [makeRuleDay('imported')],
                 sessions: [makeSession('imported', 0, 120_000)],
+                visits: [
+                    makeVisit({ at: 1, url: 'https://imported.test/a', ruleIds: ['imported'] }),
+                    makeVisit({
+                        at: 2,
+                        url: 'https://imported.test/b?q=1#x',
+                        ruleIds: ['imported'],
+                    }),
+                    makeVisit({ at: 3, url: 'https://imported.test/c', ruleIds: ['imported'] }),
+                    makeVisit({ at: 4, url: 'https://imported.test/d', ruleIds: ['imported'] }),
+                ],
             }),
         ];
         await boot({ config });
@@ -868,7 +1018,8 @@ describe('config changes and import', () => {
         expect(storedHistory().map((day) => day.date)).toEqual(['2026-01-03']);
         expect(storedToday()?.date).toBe(TODAY);
         expect(storedSeconds('imported')).toBeCloseTo(120);
-        expect(storedRuleDay('imported')?.visits).toBe(4);
+        expect(storedDay(TODAY)?.visits).toHaveLength(4);
+        expect(storedDay(TODAY)?.visits[1]?.url).toBe('https://imported.test/b?q=1#x');
     });
 
     it('charges unflushed exempt time and prunes imported days to the cap', async () => {

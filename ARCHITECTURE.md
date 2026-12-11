@@ -58,8 +58,8 @@ their page as plain `.ts` modules. Nothing imports `$lib`.
 `Config` is `{ rules, settings }`. `Runtime` holds live state: the open
 stretches, active grace entries, the focus session and the active exemption.
 `Day` is one period keyed by the local calendar date it started on, holding the
-day's exempt seconds, a `RuleDay` for every rule that had activity, and the
-closed `Session` ranges.
+day's exempt seconds, a `RuleDay` for every rule that had activity, the closed
+`Session` ranges and the `Visit` log.
 
 A `Session` is `{ ruleId, site, start, end }`: one closed stretch of tracked
 time for one rule on one site, where `site` is that rule's most specific
@@ -70,9 +70,21 @@ count and longest session are all derived from ranges, never stored. A
 starts exactly where the previous ended, even across sites.
 
 `RuleDay` holds what ranges cannot give: the limits snapshotted when the rule
-first had activity that day (`dailyLimitSeconds`, `weeklyLimitSeconds`), plus
-`visits`, `blocks` and the fired `notified` keys. Later config edits do not
-change an existing snapshot.
+first had activity that day (`dailyLimitSeconds`, `weeklyLimitSeconds`) and the
+fired `notified` keys. Later config edits do not change an existing snapshot.
+
+A `Visit` is `{ at, url, ruleIds, blocked? }`: one navigation that entered at
+least one rule the previous URL did not match. `url` is stored as navigated,
+query and fragment included. `ruleIds` lists the entered rules, most specific
+first. `blocked` is present when that navigation was redirected to the blocked
+page and names the blocking rule and reason. Moving within a rule logs nothing.
+
+Derived stats: visits of a rule are visits with its id in `ruleIds` and no
+`blocked`; blocked attempts are visits with `blocked.ruleId` equal to the rule.
+A day is within budget when every rule with a `RuleDay` that day used less than
+its daily limit snapshot, allowing one second of rounding
+(`seconds < dailyLimitSeconds - 1`), and no visit was blocked by `dailyLimit` or
+`weeklyLimit`.
 
 A `Rule` owns one or more patterns that share its budget. Patterns use the
 same syntax and specificity rules:
@@ -83,9 +95,9 @@ same syntax and specificity rules:
 - `example.com/path` — path prefix on segment boundaries.
 
 Time on a URL counts toward every enabled rule whose patterns match it, and the
-URL is blocked when any of them is blocked; visits count for every matching
-rule too. Specificity only picks the recorded `site` within a rule and the
-order rules are considered in. With rules `youtube.com` (one hour) and
+URL is blocked when any of them is blocked; a navigation that enters several
+rules at once logs them all in one visit. Specificity only picks the recorded
+`site` within a rule and the order rules are considered in. With rules `youtube.com` (one hour) and
 `youtube.com/shorts` (15 minutes), Shorts time counts toward both budgets. The
 same exact pattern in two rules is still rejected, as a guard against
 mistakes.
@@ -156,7 +168,8 @@ seconds add `(now - max(open.start, todayStartMs)) / 1000` for every open
 stretch of the rule, floored at zero.
 
 A URL is blocked when any enabled rule with a matching pattern is blocked.
-Reasons, highest priority first: `limit`, `weekly`, `schedule`, `focus`.
+Reasons, highest priority first: `dailyLimit`, `weeklyLimit`, `blockedHours`,
+`focus`.
 `isUrlBlocked` walks matching rules from most specific to least specific and
 returns the first blocked one, so a blocked broader rule still blocks a URL
 whose own rule is not blocked.
@@ -166,8 +179,8 @@ intended; totals that should not double count (the dashboard's range total)
 union the session ranges instead.
 
 Grace shields only the budget reasons. It applies when the budget is exhausted,
-`runtime.grace` has an entry for the rule and `now < endsAt`; schedule and focus
-still block during grace. It is per rule per day, starts at most once, and
+`runtime.grace` has an entry for the rule and `now < endsAt`; blocked hours and
+focus still block during grace. It is per rule per day, starts at most once, and
 `endsAt` is capped at the next reset.
 
 Focus is a global session that blocks every enabled rule. Time is not counted
@@ -276,9 +289,9 @@ After each command the engine runs `reconcile(now)`:
    snapshot.
 4. **Grace, blocks, notifications, exemption.** Budget exhaustion while
    tracked starts grace (at most once per rule per day, capped at the next
-   reset; `graceSeconds = 0` blocks immediately) and stops tracking; newly
-   blocked rules count a block (`blocks += 1`) and their open tabs are
-   redirected; due threshold notifications are sent and their keys recorded;
+   reset; `graceSeconds = 0` blocks immediately) and stops tracking; tabs on a
+   blocked URL are redirected; due threshold notifications are sent and their
+   keys recorded;
    the exemption charges its tab's counting time to `Day.exemptSeconds` and
    ends on navigation, tab close, manual end, an exhausted allowance, a block
    or grace period on any rule matching its URL, or the day reset. The pass
@@ -297,8 +310,8 @@ After each command the engine runs `reconcile(now)`:
    never loses more than the last flush.
 
 Navigation is handled directly on `tabs.onUpdated` with a `url`: the engine
-evaluates in memory (no storage read), counts a visit when the tab moves into a
-rule it was not in before, and redirects to
+evaluates in memory (no storage read), records one visit for the rules the tab
+enters, and redirects to
 `blocked.html?rule=<id>&url=<encoded original>` when `isUrlBlocked` matches.
 Non-http(s) URLs (including the blocked page itself) are never redirected.
 
@@ -384,7 +397,8 @@ Pages:
 - Blocked page — one layout. `rule` and `url` come from the query string; the
   heading and explanation come from the single block-reason table in
   `src/ui/block.ts`. It shows the end time and countdown, today's used time,
-  visits and sessions, and switches to "Available again" with a link back to
+  successful visits, blocked attempts and sessions, and switches to "Available
+  again" with a link back to
   the original URL when the block lifts while the page is open.
 - Settings — one draft of the whole `Config`, saved with `saveConfig` after
   `validateConfig`; validation errors appear next to their field and a failed
@@ -405,7 +419,8 @@ Pages:
   unioned for totals that must not double count, the top-four + Other chart
   series, the summary (range total, average per day over every day in range,
   days within budget, budget blocks), rule rows including deleted rule ids with
-  per-site totals, hour-of-day sums from `splitByHour`, session counts and
+  per-site totals, successful visits, blocked attempts by reason, hour-of-day
+  sums from `splitByHour`, session counts and
   longest sessions from `runs`, axis ticks and X-label thinning.
   `src/dashboard/components/` renders the summary tiles, the hand-built SVG
   stacked bar chart (drawn at the measured container width so labels stay at

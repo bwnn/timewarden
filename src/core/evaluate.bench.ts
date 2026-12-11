@@ -43,8 +43,6 @@ function buildDays(rules: readonly Rule[]): Day[] {
                 ruleId: rule.id,
                 dailyLimitSeconds: rule.dailyLimitSeconds,
                 weeklyLimitSeconds: rule.weeklyLimitSeconds,
-                visits: dateIndex % 4,
-                blocks: 0,
                 notified: [],
             });
             sessions.push({
@@ -54,7 +52,7 @@ function buildDays(rules: readonly Rule[]): Day[] {
                 end: NOW - 60_000,
             });
         }
-        return { date, rules: ruleDays, sessions, exemptSeconds: 0 };
+        return { date, rules: ruleDays, sessions, visits: [], exemptSeconds: 0 };
     });
 }
 

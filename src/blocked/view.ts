@@ -88,7 +88,10 @@ export function blockedView(
 
 export interface RuleDayStats {
     usedSeconds: number;
+    /** Successful navigations into the rule. */
     visits: number;
+    /** Navigations redirected to the blocked page by this rule. */
+    blocked: number;
     sessions: number;
 }
 
@@ -98,10 +101,16 @@ export function ruleDayStats(
     runtime: Runtime,
     ruleId: string | null,
 ): RuleDayStats {
-    if (ruleId === null) return { usedSeconds: 0, visits: 0, sessions: 0 };
+    if (ruleId === null) return { usedSeconds: 0, visits: 0, blocked: 0, sessions: 0 };
 
     const todayDay = days.find((day) => day.date === evaluation.today) ?? null;
-    const ruleDay = todayDay?.rules.find((entry) => entry.ruleId === ruleId) ?? null;
+
+    let visitCount = 0;
+    let blocked = 0;
+    for (const visit of todayDay?.visits ?? []) {
+        if (visit.blocked?.ruleId === ruleId) blocked += 1;
+        else if (!visit.blocked && visit.ruleIds.includes(ruleId)) visitCount += 1;
+    }
 
     const sessions: Session[] = (todayDay?.sessions ?? []).filter(
         (session) => session.ruleId === ruleId,
@@ -115,7 +124,8 @@ export function ruleDayStats(
     const status = evaluation.rules[ruleId];
     return {
         usedSeconds: status ? status.usedTodaySeconds : sessionSeconds(sessions),
-        visits: ruleDay?.visits ?? 0,
+        visits: visitCount,
+        blocked,
         sessions: runs(sessions).length,
     };
 }

@@ -15,7 +15,7 @@
 
 import type { Evaluation } from '$core/evaluate';
 import { formatDate, formatDuration } from '$core/format';
-import type { Config, Day, RuleDay, Runtime, Session } from '$core/model';
+import type { BlockReason, Config, Day, RuleDay, Runtime, Session, Visit } from '$core/model';
 import { addDays, dayStartMs } from '$core/periods';
 import {
     closeOpen,
@@ -28,6 +28,14 @@ import {
 
 export const DASHBOARD_RANGES = [7, 14, 30] as const;
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number];
+
+/** Fixed order for the blocked-by-reason breakdown. */
+const BLOCK_REASON_ORDER: readonly BlockReason[] = [
+    'dailyLimit',
+    'weeklyLimit',
+    'blockedHours',
+    'focus',
+];
 
 /** The last `days` local dates, oldest first, ending at `today`. */
 export function rangeDates(today: string, days: number): string[] {
@@ -50,6 +58,8 @@ interface DayEntry {
     /** Every stretch that day, for the union total across rules. */
     ranges: Range[];
     ruleDays: RuleDay[];
+    /** Successful and blocked navigations that day. */
+    visits: Visit[];
     /** Seconds covered by all rules on this day, overlaps counted once. */
     totalSeconds: number;
 }
@@ -126,6 +136,7 @@ function buildRangeWindow(
             sessions: new Map(),
             ranges: [],
             ruleDays: day?.rules ?? [],
+            visits: day?.visits ?? [],
             totalSeconds: 0,
         };
 
@@ -188,8 +199,12 @@ export interface RuleRow {
     averageSeconds: number;
     sessions: number;
     longestSessionSeconds: number;
+    /** Successful navigations into the rule over the range. */
     visits: number;
-    blocks: number;
+    /** Navigations redirected to the blocked page by the rule. */
+    blocked: number;
+    /** Blocked attempts by reason, fixed reason order. */
+    blockedByReason: Array<{ reason: BlockReason; count: number }>;
     /** Includes in-flight time. */
     todaySeconds: number;
     /** Snapshot budget for enabled rules, else null (no meter). */
@@ -215,8 +230,9 @@ export function buildRuleRows(
 
         const ruleSessions: Session[] = [];
         const bySiteTotals = new Map<string, number>();
-        let visits = 0;
-        let blocks = 0;
+        let successfulVisits = 0;
+        let blocked = 0;
+        const blockedCounts = new Map<BlockReason, number>();
 
         for (const entry of window.entries) {
             const sessions = entry.sessions.get(id);
@@ -229,12 +245,23 @@ export function buildRuleRows(
                 }
             }
 
-            for (const ruleDay of entry.ruleDays) {
-                if (ruleDay.ruleId !== id) continue;
-                visits += ruleDay.visits;
-                blocks += ruleDay.blocks;
+            for (const visit of entry.visits) {
+                if (visit.blocked) {
+                    if (visit.blocked.ruleId !== id) continue;
+                    blocked += 1;
+                    blockedCounts.set(
+                        visit.blocked.reason,
+                        (blockedCounts.get(visit.blocked.reason) ?? 0) + 1,
+                    );
+                } else if (visit.ruleIds.includes(id)) {
+                    successfulVisits += 1;
+                }
             }
         }
+
+        const blockedByReason = BLOCK_REASON_ORDER.filter((reason) =>
+            blockedCounts.has(reason),
+        ).map((reason) => ({ reason, count: blockedCounts.get(reason) ?? 0 }));
 
         const ruleRuns: SessionRun[] = runs(ruleSessions);
         let longestSessionSeconds = 0;
@@ -263,8 +290,9 @@ export function buildRuleRows(
             averageSeconds: rangeDays > 0 ? totalSeconds / rangeDays : 0,
             sessions: ruleRuns.length,
             longestSessionSeconds,
-            visits,
-            blocks,
+            visits: successfulVisits,
+            blocked,
+            blockedByReason,
             todaySeconds: todayEntry?.seconds.get(id) ?? 0,
             todayBudgetSeconds: rule?.enabled
                 ? (status?.todayBudgetSeconds ?? rule.dailyLimitSeconds)
@@ -302,10 +330,10 @@ export interface DashboardSummary {
     totalSeconds: number;
     /** Total divided by the days in range, zero days included. */
     averageSeconds: number;
-    /** Days where every rule with activity stayed within its snapshot limit. */
+    /** Days where every rule stayed within its snapshot limit and no budget block landed. */
     daysWithinBudget: number;
     rangeDays: number;
-    /** Sum of RuleDay.blocks over the range. */
+    /** Blocked attempts with a daily or weekly limit reason. */
     budgetBlocks: number;
 }
 
@@ -324,9 +352,16 @@ export function buildSummary(
     for (const entry of window.entries) {
         let withinBudget = true;
         for (const ruleDay of entry.ruleDays) {
-            budgetBlocks += ruleDay.blocks;
             const used = entry.seconds.get(ruleDay.ruleId) ?? 0;
-            if (used > 0 && used > ruleDay.dailyLimitSeconds) withinBudget = false;
+            // Allow one second of rounding: "under the limit" stops just below it.
+            if (!(used < ruleDay.dailyLimitSeconds - 1)) withinBudget = false;
+        }
+        for (const visit of entry.visits) {
+            const reason = visit.blocked?.reason;
+            if (reason === 'dailyLimit' || reason === 'weeklyLimit') {
+                withinBudget = false;
+                budgetBlocks += 1;
+            }
         }
         if (withinBudget) daysWithinBudget += 1;
     }
