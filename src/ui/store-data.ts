@@ -15,25 +15,29 @@ import type { StorageChangeSet } from '$core/storage';
 export interface StoreData {
     config: Config;
     runtime: Runtime;
-    days: Day[];
+    /** The day in progress, or null before the background has written one. */
+    today: Day | null;
+    /** Finished days, oldest first. */
+    history: Day[];
 }
 
 export function emptyRuntime(): Runtime {
-    return { tracking: {}, exemption: null, grace: {}, focus: null };
+    return { open: [], exemption: null, grace: [], focus: null };
 }
 
 export function initialData(): StoreData {
     return {
         config: structuredClone(DEFAULT_CONFIG),
         runtime: emptyRuntime(),
-        days: [],
+        today: null,
+        history: [],
     };
 }
 
-/** Merge changed day entries by date, keeping the list ordered oldest first. */
-export function mergeDays(current: readonly Day[], changed: readonly Day[]): Day[] {
-    const byDate = new Map(current.map((day) => [day.date, day]));
-    for (const day of changed) byDate.set(day.date, day);
+/** History plus today, merged by date and ordered oldest first. */
+export function dayList(today: Day | null, history: readonly Day[]): Day[] {
+    const byDate = new Map(history.map((day) => [day.date, day]));
+    if (today) byDate.set(today.date, today);
     return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -42,24 +46,16 @@ export function applyChanges(data: StoreData, change: StorageChangeSet): StoreDa
     return {
         config: change.config ?? data.config,
         runtime: change.runtime ?? data.runtime,
-        days: removeDays(
-            change.days ? mergeDays(data.days, change.days) : data.days,
-            change.removedDays,
-        ),
+        today: change.today ?? data.today,
+        history: change.history ?? data.history,
     };
-}
-
-function removeDays(days: Day[], removed: readonly string[] | undefined): Day[] {
-    if (!removed || removed.length === 0) return days;
-    const gone = new Set(removed);
-    return days.filter((day) => !gone.has(day.date));
 }
 
 /** The single evaluation pass every page renders. */
 export function evaluateData(data: StoreData, now: number): Evaluation {
     return evaluate({
         config: data.config,
-        days: data.days,
+        days: dayList(data.today, data.history),
         runtime: data.runtime,
         now,
     });

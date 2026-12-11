@@ -3,15 +3,32 @@
  */
 
 import { DEFAULT_SETTINGS } from '../core/defaults';
-import type { Config, Day, Rule, RuleDay, Runtime, Settings, Threshold } from '../core/model';
+import type {
+    Config,
+    Day,
+    Rule,
+    RuleDay,
+    Runtime,
+    Session,
+    Settings,
+    Threshold,
+    Visit,
+} from '../core/model';
 
 /** Local wall-clock timestamp; months are 1-based. */
-export function at(year: number, month: number, day: number, hours = 0, minutes = 0): number {
-    return new Date(year, month - 1, day, hours, minutes).getTime();
+export function at(
+    year: number,
+    month: number,
+    day: number,
+    hours = 0,
+    minutes = 0,
+    seconds = 0,
+): number {
+    return new Date(year, month - 1, day, hours, minutes, seconds).getTime();
 }
 
 export function makeThreshold(overrides: Partial<Threshold> = {}): Threshold {
-    return { id: 'threshold-1', enabled: true, kind: 'timeLeft', value: 600, ...overrides };
+    return { enabled: true, kind: 'timeLeft', value: 600, ...overrides };
 }
 
 export function makeRule(overrides: Partial<Rule> = {}): Rule {
@@ -22,32 +39,55 @@ export function makeRule(overrides: Partial<Rule> = {}): Rule {
         enabled: true,
         dailyLimitSeconds: 600,
         weeklyLimitSeconds: null,
-        schedules: [],
+        blockedHours: [],
         notifications: {},
-        createdAt: '2026-01-01T00:00:00.000Z',
         ...overrides,
     };
 }
 
-export function makeRuleDay(seconds = 0, overrides: Partial<RuleDay> = {}): RuleDay {
+export function makeRuleDay(ruleId = 'rule-1', overrides: Partial<RuleDay> = {}): RuleDay {
     return {
-        seconds,
-        bySite: {},
-        visits: 0,
-        limits: { dailySeconds: 600, weeklySeconds: null },
+        ruleId,
+        dailyLimitSeconds: 600,
+        weeklyLimitSeconds: null,
         notified: [],
-        blocks: 0,
-        firstBlockedAt: null,
-        sessions: 0,
-        longestSessionSeconds: 0,
-        secondsByHour: new Array<number>(24).fill(0),
-        sessionsByHour: new Array<number>(24).fill(0),
         ...overrides,
     };
 }
 
-export function makeDay(date: string, rules: Record<string, RuleDay> = {}, exemptSeconds = 0): Day {
-    return { date, rules, exemptSeconds };
+export function makeVisit(overrides: Partial<Visit> = {}): Visit {
+    return {
+        at: 0,
+        url: 'https://example.com/',
+        ruleIds: ['rule-1'],
+        ...overrides,
+    };
+}
+
+export function makeSession(
+    ruleId: string,
+    start: number,
+    end: number,
+    site = 'example.com',
+): Session {
+    return { ruleId, site, start, end };
+}
+
+export interface MakeDayOptions {
+    rules?: RuleDay[];
+    sessions?: Session[];
+    visits?: Visit[];
+    exemptSeconds?: number;
+}
+
+export function makeDay(date: string, options: MakeDayOptions = {}): Day {
+    return {
+        date,
+        exemptSeconds: options.exemptSeconds ?? 0,
+        rules: options.rules ?? [],
+        sessions: options.sessions ?? [],
+        visits: options.visits ?? [],
+    };
 }
 
 export function makeSettings(overrides: Partial<Settings> = {}): Settings {
@@ -65,5 +105,5 @@ export function makeConfig(rules: Rule[], overrides: Partial<Settings> = {}): Co
 }
 
 export function makeRuntime(overrides: Partial<Runtime> = {}): Runtime {
-    return { tracking: {}, exemption: null, grace: {}, focus: null, ...overrides };
+    return { open: [], exemption: null, grace: [], focus: null, ...overrides };
 }

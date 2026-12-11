@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate } from '$core/evaluate';
-import { at, makeConfig, makeDay, makeRule, makeRuleDay, makeRuntime } from '../test/factories';
+import {
+    at,
+    makeConfig,
+    makeDay,
+    makeRule,
+    makeRuleDay,
+    makeRuntime,
+    makeSession,
+} from '../test/factories';
 import { currentSite, exemptionView, focusView, progressFraction, ruleSummaries } from './view';
 
 const NOW = at(2026, 1, 16, 10, 0);
 const TODAY = '2026-01-16';
 
 describe('currentSite', () => {
-    it('picks the most specific matching rule', () => {
+    it('yields one rule card per match, most specific first', () => {
         const broad = makeRule({ id: 'broad', name: 'Example', patterns: ['example.com'] });
         const narrow = makeRule({
             id: 'narrow',
@@ -24,24 +32,19 @@ describe('currentSite', () => {
         expect(site).toEqual({
             tabId: 4,
             url: 'https://example.com/shorts/abc',
-            ruleId: 'narrow',
-            ruleName: 'Shorts',
-            pattern: 'example.com/shorts',
+            rules: [
+                { ruleId: 'narrow', ruleName: 'Shorts', pattern: 'example.com/shorts' },
+                { ruleId: 'broad', ruleName: 'Example', pattern: 'example.com' },
+            ],
         });
     });
 
-    it('returns nulls when no rule matches or the tab has no URL', () => {
+    it('returns no rules when nothing matches or the tab has no URL', () => {
         const config = makeConfig([makeRule()]);
 
-        expect(currentSite(config, { id: 1, url: 'https://other.test/' }).ruleId).toBeNull();
-        expect(currentSite(config, { id: 2 }).ruleId).toBeNull();
-        expect(currentSite(config, null)).toEqual({
-            tabId: null,
-            url: null,
-            ruleId: null,
-            ruleName: null,
-            pattern: null,
-        });
+        expect(currentSite(config, { id: 1, url: 'https://other.test/' }).rules).toEqual([]);
+        expect(currentSite(config, { id: 2 }).rules).toEqual([]);
+        expect(currentSite(config, null)).toEqual({ tabId: null, url: null, rules: [] });
     });
 });
 
@@ -63,7 +66,6 @@ describe('exemptionView', () => {
             exemption: {
                 tabId: 9,
                 url: 'https://example.com/',
-                ruleId: 'rule-1',
                 startsAt: NOW + 5_000,
                 countingSince: null,
             },
@@ -71,7 +73,8 @@ describe('exemptionView', () => {
 
         expect(exemptionView(runtime, evaluation, 1, NOW)).toEqual({
             kind: 'other',
-            ruleId: 'rule-1',
+            tabId: 9,
+            url: 'https://example.com/',
         });
     });
 
@@ -80,7 +83,6 @@ describe('exemptionView', () => {
             exemption: {
                 tabId: 1,
                 url: 'https://example.com/',
-                ruleId: 'rule-1',
                 startsAt: NOW + 6_500,
                 countingSince: null,
             },
@@ -94,7 +96,6 @@ describe('exemptionView', () => {
             exemption: {
                 tabId: 1,
                 url: 'https://example.com/',
-                ruleId: 'rule-1',
                 startsAt: NOW - 1_000,
                 countingSince: NOW - 1_000,
             },
@@ -118,13 +119,17 @@ describe('ruleSummaries', () => {
         const b = makeRule({ id: 'b', name: 'Beta' });
         const disabled = makeRule({ id: 'c', name: 'Gamma', enabled: false });
         const config = makeConfig([a, b, disabled]);
+        const start = at(2026, 1, 16, 9, 0);
         const evaluation = evaluate({
             config,
             days: [
                 makeDay(TODAY, {
-                    a: makeRuleDay(100),
-                    b: makeRuleDay(600),
-                    c: makeRuleDay(50),
+                    rules: [makeRuleDay('a'), makeRuleDay('b'), makeRuleDay('c')],
+                    sessions: [
+                        makeSession('a', start, start + 100_000),
+                        makeSession('b', start, start + 600_000),
+                        makeSession('c', start, start + 50_000),
+                    ],
                 }),
             ],
             runtime: makeRuntime(),
@@ -134,9 +139,9 @@ describe('ruleSummaries', () => {
         const rows = ruleSummaries(config, evaluation);
 
         expect(rows.map((row) => row.id)).toEqual(['b', 'a']);
-        expect(rows[0].blocked).toBe(true);
-        expect(rows[0].fraction).toBe(1);
-        expect(rows[1].remainingSeconds).toBe(500);
+        expect(rows[0]?.blocked).toBe(true);
+        expect(rows[0]?.fraction).toBe(1);
+        expect(rows[1]?.remainingSeconds).toBe(500);
     });
 });
 

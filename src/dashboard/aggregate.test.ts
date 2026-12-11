@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate } from '$core/evaluate';
-import { at, makeConfig, makeDay, makeRule, makeRuleDay, makeRuntime } from '../test/factories';
+import type { Config, Day, Runtime, Session } from '$core/model';
+import {
+    at,
+    makeConfig,
+    makeDay,
+    makeRule,
+    makeRuleDay,
+    makeRuntime,
+    makeSession,
+    makeVisit,
+} from '../test/factories';
 import {
     buildDailyChart,
     buildExemption,
@@ -17,22 +27,32 @@ import {
 const NOW = at(2026, 1, 16, 10, 0);
 const TODAY = '2026-01-16';
 
-/** 24 hour buckets with the given non-zero entries. */
-function hours(entries: Record<number, number>): number[] {
-    const values = new Array<number>(24).fill(0);
-    for (const [hour, value] of Object.entries(entries)) values[Number(hour)] = value;
-    return values;
+/** One closed stretch on `date`, starting at local hour:minute. */
+function sessionOn(
+    date: string,
+    ruleId: string,
+    hour: number,
+    minute: number,
+    seconds: number,
+    site = 'example.com',
+): Session {
+    const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+    const start = at(year, month, day, hour, minute);
+    return makeSession(ruleId, start, start + seconds * 1_000, site);
 }
 
-function tracking(ruleId: string, seconds: number) {
+function openSession(ruleId: string, seconds: number, site = 'example.com') {
     return {
-        [ruleId]: {
-            startedAt: NOW - seconds * 1_000,
-            sessionStartedAt: NOW - seconds * 1_000,
-            reason: 'focused' as const,
-            site: 'example.com',
-        },
+        ruleId,
+        site,
+        reason: 'focused' as const,
+        start: NOW - seconds * 1_000,
+        lastSeen: NOW,
     };
+}
+
+function evaluateDays(config: Config, days: readonly Day[], runtime: Runtime = makeRuntime()) {
+    return evaluate({ config, days, runtime, now: NOW });
 }
 
 describe('rangeDates', () => {
@@ -58,135 +78,174 @@ describe('buildRuleRows', () => {
     const rule = makeRule();
     const config = makeConfig([rule, makeRule({ id: 'rule-2', name: 'Other' })]);
 
-    it('sums the range, blocks and today, including in-flight time exactly once', () => {
+    it('sums the range, visits and blocked attempts including in-flight time exactly once', () => {
         const days = [
             makeDay('2026-01-14', {
-                'rule-1': makeRuleDay(100, {
-                    blocks: 1,
-                    sessions: 2,
-                    visits: 3,
-                    longestSessionSeconds: 60,
-                }),
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn('2026-01-14', 'rule-1', 9, 0, 100)],
+                visits: [
+                    makeVisit({ at: 1, ruleIds: ['rule-1'] }),
+                    makeVisit({ at: 2, ruleIds: ['rule-1'] }),
+                    makeVisit({ at: 3, ruleIds: ['rule-1'] }),
+                    makeVisit({
+                        at: 4,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                    }),
+                ],
             }),
-            makeDay('2026-01-16', { 'rule-1': makeRuleDay(280, { blocks: 2, sessions: 1 }) }),
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 280)],
+                visits: [
+                    makeVisit({
+                        at: 5,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'weeklyLimit' },
+                    }),
+                    makeVisit({
+                        at: 6,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'weeklyLimit' },
+                    }),
+                ],
+            }),
         ];
-        const evaluation = evaluate({
-            config,
-            days,
-            runtime: makeRuntime({ tracking: tracking('rule-1', 20) }),
-            now: NOW,
-        });
+        const runtime = makeRuntime({ open: [openSession('rule-1', 20)] });
+        const evaluation = evaluateDays(config, days, runtime);
 
-        const rows = buildRuleRows(config, days, evaluation, 7);
+        const rows = buildRuleRows(config, days, runtime, evaluation, 7);
         const first = rows[0];
 
         expect(rows).toHaveLength(2);
-        expect(first.id).toBe('rule-1');
-        expect(first.todaySeconds).toBe(300);
-        expect(first.totalSeconds).toBe(400);
-        expect(first.averageSeconds).toBeCloseTo(400 / 7);
-        expect(first.blocks).toBe(3);
-        expect(first.sessions).toBe(3);
-        expect(first.visits).toBe(3);
-        expect(first.longestSessionSeconds).toBe(60);
-        expect(first.todayBudgetSeconds).toBe(600);
-        expect(first.enabled).toBe(true);
-        expect(first.deleted).toBe(false);
+        expect(first?.id).toBe('rule-1');
+        expect(first?.todaySeconds).toBe(300);
+        expect(first?.totalSeconds).toBe(400);
+        expect(first?.averageSeconds).toBeCloseTo(400 / 7);
+        expect(first?.blocked).toBe(3);
+        expect(first?.blockedByReason).toEqual([
+            { reason: 'dailyLimit', count: 1 },
+            { reason: 'weeklyLimit', count: 2 },
+        ]);
+        expect(first?.sessions).toBe(3);
+        expect(first?.visits).toBe(3);
+        expect(first?.longestSessionSeconds).toBe(280);
+        expect(first?.todayBudgetSeconds).toBe(600);
+        expect(first?.enabled).toBe(true);
+        expect(first?.deleted).toBe(false);
+    });
+
+    it('joins contiguous stretches into one session', () => {
+        const days = [
+            makeDay(TODAY, {
+                sessions: [
+                    sessionOn(TODAY, 'rule-1', 9, 0, 60),
+                    sessionOn(TODAY, 'rule-1', 9, 1, 60),
+                    sessionOn(TODAY, 'rule-1', 9, 10, 60),
+                ],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
+
+        const row = buildRuleRows(config, days, makeRuntime(), evaluation, 7)[0];
+
+        expect(row?.sessions).toBe(2);
+        expect(row?.longestSessionSeconds).toBe(120);
     });
 
     it('ignores days outside the range', () => {
         const days = [
-            makeDay('2026-01-01', { 'rule-1': makeRuleDay(500) }),
-            makeDay('2026-01-16', { 'rule-1': makeRuleDay(60) }),
+            makeDay('2026-01-01', {
+                sessions: [sessionOn('2026-01-01', 'rule-1', 9, 0, 500)],
+            }),
+            makeDay(TODAY, { sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 60)] }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const rows = buildRuleRows(config, days, evaluation, 7);
+        const rows = buildRuleRows(config, days, makeRuntime(), evaluation, 7);
 
-        expect(rows[0].totalSeconds).toBe(60);
+        expect(rows[0]?.totalSeconds).toBe(60);
     });
 
     it('keeps disabled rules with zero usage and no meter budget', () => {
         const disabled = makeRule({ id: 'rule-3', name: 'Off', enabled: false });
         const withDisabled = makeConfig([disabled]);
         const days = [makeDay(TODAY)];
-        const evaluation = evaluate({
-            config: withDisabled,
-            days,
-            runtime: makeRuntime(),
-            now: NOW,
-        });
+        const evaluation = evaluateDays(withDisabled, days);
 
-        const rows = buildRuleRows(withDisabled, days, evaluation, 7);
+        const rows = buildRuleRows(withDisabled, days, makeRuntime(), evaluation, 7);
 
         expect(rows).toHaveLength(1);
-        expect(rows[0].enabled).toBe(false);
-        expect(rows[0].totalSeconds).toBe(0);
-        expect(rows[0].todayBudgetSeconds).toBeNull();
+        expect(rows[0]?.enabled).toBe(false);
+        expect(rows[0]?.totalSeconds).toBe(0);
+        expect(rows[0]?.todayBudgetSeconds).toBeNull();
     });
 
     it('lists deleted rules with their id, after configured rules and sorted by id', () => {
-        const gone = makeRuleDay(240, {
-            sessions: 4,
-            visits: 5,
-            longestSessionSeconds: 120,
-            bySite: { 'gone.example': 240 },
-        });
         const days = [
             makeDay(TODAY, {
-                'zzz-gone': gone,
-                'aaa-gone': makeRuleDay(60),
+                rules: [makeRuleDay('zzz-gone'), makeRuleDay('aaa-gone')],
+                sessions: [
+                    sessionOn(TODAY, 'zzz-gone', 9, 0, 60, 'gone.example'),
+                    sessionOn(TODAY, 'zzz-gone', 9, 10, 60, 'gone.example'),
+                    sessionOn(TODAY, 'zzz-gone', 9, 20, 60, 'gone.example'),
+                    sessionOn(TODAY, 'zzz-gone', 9, 30, 60, 'gone.example'),
+                    sessionOn(TODAY, 'aaa-gone', 9, 0, 60),
+                ],
+                visits: [
+                    makeVisit({ at: 1, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 2, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 3, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 4, ruleIds: ['zzz-gone'] }),
+                    makeVisit({ at: 5, ruleIds: ['zzz-gone'] }),
+                ],
             }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const rows = buildRuleRows(config, days, evaluation, 7);
+        const rows = buildRuleRows(config, days, makeRuntime(), evaluation, 7);
         const deleted = rows.filter((row) => row.deleted);
 
         expect(rows.slice(0, 2).map((row) => row.id)).toEqual(['rule-1', 'rule-2']);
         expect(deleted.map((row) => row.id)).toEqual(['aaa-gone', 'zzz-gone']);
-        expect(deleted[1].name).toBe('Deleted rule');
-        expect(deleted[1].id).toBe('zzz-gone');
-        expect(deleted[1].patterns).toEqual([]);
-        expect(deleted[1].enabled).toBe(false);
-        expect(deleted[1].todayBudgetSeconds).toBeNull();
-        expect(deleted[1].todaySeconds).toBe(240);
-        expect(deleted[1].sessions).toBe(4);
-        expect(deleted[1].visits).toBe(5);
-        expect(deleted[1].longestSessionSeconds).toBe(120);
-        expect(deleted[1].bySite).toEqual([{ site: 'gone.example', seconds: 240, share: 1 }]);
+        expect(deleted[1]?.name).toBe('Deleted rule');
+        expect(deleted[1]?.patterns).toEqual([]);
+        expect(deleted[1]?.enabled).toBe(false);
+        expect(deleted[1]?.todayBudgetSeconds).toBeNull();
+        expect(deleted[1]?.todaySeconds).toBe(240);
+        expect(deleted[1]?.sessions).toBe(4);
+        expect(deleted[1]?.visits).toBe(5);
+        expect(deleted[1]?.longestSessionSeconds).toBe(60);
+        expect(deleted[1]?.bySite).toEqual([{ site: 'gone.example', seconds: 240, share: 1 }]);
     });
 
     it('sums per-site seconds over the range with shares, busiest first', () => {
         const days = [
             makeDay('2026-01-15', {
-                'rule-1': makeRuleDay(90, {
-                    bySite: { 'example.com': 60, 'music.example.com': 30 },
-                }),
+                sessions: [
+                    sessionOn('2026-01-15', 'rule-1', 9, 0, 60, 'example.com'),
+                    sessionOn('2026-01-15', 'rule-1', 10, 0, 30, 'music.example.com'),
+                ],
             }),
             makeDay(TODAY, {
-                'rule-1': makeRuleDay(10, { bySite: { 'example.com': 10 } }),
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 10, 'example.com')],
             }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const row = buildRuleRows(config, days, evaluation, 7)[0];
+        const row = buildRuleRows(config, days, makeRuntime(), evaluation, 7)[0];
 
-        expect(row.bySite).toEqual([
+        expect(row?.bySite).toEqual([
             { site: 'example.com', seconds: 70, share: 0.7 },
             { site: 'music.example.com', seconds: 30, share: 0.3 },
         ]);
     });
 
     it('returns no rows for an empty range', () => {
-        const evaluation = evaluate({
-            config,
-            days: [makeDay(TODAY)],
-            runtime: makeRuntime(),
-            now: NOW,
-        });
+        const days = [makeDay(TODAY)];
+        const evaluation = evaluateDays(config, days);
 
-        const rows = buildRuleRows(config, [makeDay(TODAY)], evaluation, 0);
+        const rows = buildRuleRows(config, days, makeRuntime(), evaluation, 0);
 
         expect(rows.map((row) => row.totalSeconds)).toEqual([0, 0]);
     });
@@ -205,7 +264,8 @@ describe('sortRuleRows', () => {
             sessions: 0,
             longestSessionSeconds: 0,
             visits: 0,
-            blocks: 0,
+            blocked: 0,
+            blockedByReason: [],
             todaySeconds: 0,
             todayBudgetSeconds: null,
             bySite: [],
@@ -221,7 +281,8 @@ describe('sortRuleRows', () => {
             sessions: 0,
             longestSessionSeconds: 0,
             visits: 0,
-            blocks: 0,
+            blocked: 0,
+            blockedByReason: [],
             todaySeconds: 0,
             todayBudgetSeconds: null,
             bySite: [],
@@ -237,7 +298,8 @@ describe('sortRuleRows', () => {
             sessions: 0,
             longestSessionSeconds: 0,
             visits: 0,
-            blocks: 0,
+            blocked: 0,
+            blockedByReason: [],
             todaySeconds: 0,
             todayBudgetSeconds: null,
             bySite: [],
@@ -263,70 +325,163 @@ describe('buildSummary', () => {
         makeRule({ id: 'rule-2', name: 'Two' }),
     ]);
 
-    it('totals, averages over all days in range and sums blocks', () => {
+    it('totals, averages over all days in range and sums budget blocks', () => {
         const days = [
-            makeDay('2026-01-14', { 'rule-1': makeRuleDay(300, { blocks: 1 }) }),
-            makeDay('2026-01-16', { 'rule-1': makeRuleDay(60, { blocks: 2 }) }),
+            makeDay('2026-01-14', {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn('2026-01-14', 'rule-1', 9, 0, 300)],
+                visits: [
+                    makeVisit({
+                        at: 1,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                    }),
+                ],
+            }),
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 60)],
+                visits: [
+                    makeVisit({
+                        at: 2,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'weeklyLimit' },
+                    }),
+                    makeVisit({
+                        at: 3,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'blockedHours' },
+                    }),
+                ],
+            }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const summary = buildSummary(config, days, evaluation, 7);
+        const summary = buildSummary(config, days, makeRuntime(), evaluation, 7);
 
         expect(summary.totalSeconds).toBe(360);
         expect(summary.averageSeconds).toBeCloseTo(360 / 7);
         expect(summary.rangeDays).toBe(7);
-        expect(summary.budgetBlocks).toBe(3);
+        // Only the daily and weekly limit blocks count as budget blocks.
+        expect(summary.budgetBlocks).toBe(2);
+    });
+
+    it('counts overlapping rules once in the combined total', () => {
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1'), makeRuleDay('rule-2')],
+                sessions: [
+                    sessionOn(TODAY, 'rule-1', 9, 0, 300),
+                    sessionOn(TODAY, 'rule-2', 9, 0, 300),
+                ],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
+
+        const summary = buildSummary(config, days, makeRuntime(), evaluation, 1);
+        const chart = buildDailyChart(config, days, makeRuntime(), evaluation, 1);
+        const rows = buildRuleRows(config, days, makeRuntime(), evaluation, 1);
+
+        expect(summary.totalSeconds).toBe(300);
+        expect(chart.bars[0]?.totalSeconds).toBe(300);
+        expect(chart.bars[0]?.segments.map((segment) => segment.seconds)).toEqual([300, 300]);
+        expect(rows.map((row) => row.totalSeconds)).toEqual([300, 300]);
     });
 
     it('counts days within budget and ignores rules with no activity', () => {
         const days = [
             makeDay('2026-01-15', {
-                'rule-1': makeRuleDay(500),
-                'rule-2': makeRuleDay(0),
+                rules: [makeRuleDay('rule-1'), makeRuleDay('rule-2')],
+                sessions: [sessionOn('2026-01-15', 'rule-1', 9, 0, 500)],
             }),
             makeDay(TODAY, {
-                'rule-1': makeRuleDay(700),
-                'rule-2': makeRuleDay(0),
+                rules: [makeRuleDay('rule-1'), makeRuleDay('rule-2')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 700)],
             }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        expect(buildSummary(config, days, evaluation, 2).daysWithinBudget).toBe(1);
+        expect(buildSummary(config, days, makeRuntime(), evaluation, 2).daysWithinBudget).toBe(1);
     });
 
-    it('treats using exactly the snapshot limit as within budget', () => {
-        const days = [makeDay('2026-01-15', { 'rule-1': makeRuleDay(600) })];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+    it('treats reaching the snapshot limit as outside budget', () => {
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 600)],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
 
-        expect(buildSummary(config, days, evaluation, 1).daysWithinBudget).toBe(1);
+        expect(buildSummary(config, days, makeRuntime(), evaluation, 1).daysWithinBudget).toBe(0);
+    });
+
+    it('allows one second of rounding under the snapshot limit', () => {
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 598)],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
+
+        expect(buildSummary(config, days, makeRuntime(), evaluation, 1).daysWithinBudget).toBe(1);
+    });
+
+    it('marks a day outside budget when a budget block landed', () => {
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 60)],
+                visits: [
+                    makeVisit({
+                        at: 1,
+                        ruleIds: ['rule-1'],
+                        blocked: { ruleId: 'rule-1', reason: 'dailyLimit' },
+                    }),
+                ],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
+
+        const summary = buildSummary(config, days, makeRuntime(), evaluation, 1);
+
+        expect(summary.daysWithinBudget).toBe(0);
+        expect(summary.budgetBlocks).toBe(1);
     });
 
     it("lets today's in-flight time break the budget", () => {
-        const days = [makeDay(TODAY, { 'rule-1': makeRuleDay(590) })];
-        const evaluation = evaluate({
-            config,
-            days,
-            runtime: makeRuntime({ tracking: tracking('rule-1', 20) }),
-            now: NOW,
-        });
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('rule-1')],
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 590)],
+            }),
+        ];
+        const runtime = makeRuntime({ open: [openSession('rule-1', 20)] });
+        const evaluation = evaluateDays(config, days, runtime);
 
-        const summary = buildSummary(config, days, evaluation, 1);
+        const summary = buildSummary(config, days, runtime, evaluation, 1);
 
         expect(summary.daysWithinBudget).toBe(0);
         expect(summary.totalSeconds).toBe(610);
     });
 
     it('considers deleted rules with activity', () => {
-        const days = [makeDay(TODAY, { gone: makeRuleDay(700) })];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const days = [
+            makeDay(TODAY, {
+                rules: [makeRuleDay('gone')],
+                sessions: [sessionOn(TODAY, 'gone', 9, 0, 700)],
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
 
-        expect(buildSummary(config, days, evaluation, 1).daysWithinBudget).toBe(0);
+        expect(buildSummary(config, days, makeRuntime(), evaluation, 1).daysWithinBudget).toBe(0);
     });
 
     it('counts empty days as within budget', () => {
-        const evaluation = evaluate({ config, days: [], runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, []);
 
-        const summary = buildSummary(config, [], evaluation, 7);
+        const summary = buildSummary(config, [], makeRuntime(), evaluation, 7);
 
         expect(summary.daysWithinBudget).toBe(7);
         expect(summary.totalSeconds).toBe(0);
@@ -338,23 +493,23 @@ describe('buildDailyChart', () => {
     it("includes today's in-flight time once and builds one bar per day", () => {
         const config = makeConfig([makeRule()]);
         const days = [
-            makeDay('2026-01-15', { 'rule-1': makeRuleDay(100) }),
-            makeDay(TODAY, { 'rule-1': makeRuleDay(280) }),
+            makeDay('2026-01-15', {
+                sessions: [sessionOn('2026-01-15', 'rule-1', 9, 0, 100)],
+            }),
+            makeDay(TODAY, {
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 280)],
+            }),
         ];
-        const evaluation = evaluate({
-            config,
-            days,
-            runtime: makeRuntime({ tracking: tracking('rule-1', 20) }),
-            now: NOW,
-        });
+        const runtime = makeRuntime({ open: [openSession('rule-1', 20)] });
+        const evaluation = evaluateDays(config, days, runtime);
 
-        const chart = buildDailyChart(config, days, evaluation, 2);
+        const chart = buildDailyChart(config, days, runtime, evaluation, 2);
 
         expect(chart.bars.map((bar) => bar.totalSeconds)).toEqual([100, 300]);
-        expect(chart.bars[1].segments[0].seconds).toBe(300);
+        expect(chart.bars[1]?.segments[0]?.seconds).toBe(300);
         expect(chart.maxSeconds).toBe(300);
         expect(chart.series).toHaveLength(1);
-        expect(chart.bars[1].ariaLabel).toBe('Fri, Jan 16: 5 min (Example 5 min)');
+        expect(chart.bars[1]?.ariaLabel).toBe('Fri, Jan 16: 5 min (Example 5 min)');
     });
 
     it('keeps the top four rules and sums the rest as Other', () => {
@@ -368,13 +523,16 @@ describe('buildDailyChart', () => {
         ];
         const config = makeConfig(rules);
         const seconds = [10, 20, 30, 40, 50, 60];
-        const dayRules = Object.fromEntries(
-            rules.map((rule, index) => [rule.id, makeRuleDay(seconds[index])]),
-        );
-        const days = [makeDay(TODAY, dayRules)];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const days = [
+            makeDay(TODAY, {
+                sessions: rules.map((rule, index) =>
+                    sessionOn(TODAY, rule.id, 9, index, seconds[index] ?? 0),
+                ),
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
 
-        const chart = buildDailyChart(config, days, evaluation, 1);
+        const chart = buildDailyChart(config, days, makeRuntime(), evaluation, 1);
 
         expect(chart.series.map((entry) => [entry.label, entry.tone])).toEqual([
             ['Six', 1],
@@ -383,9 +541,9 @@ describe('buildDailyChart', () => {
             ['Three', 4],
             ['Other', 5],
         ]);
-        expect(chart.series[4].totalSeconds).toBe(30);
-        expect(chart.bars[0].segments).toHaveLength(5);
-        expect(chart.bars[0].segments[4].seconds).toBe(30);
+        expect(chart.series[4]?.totalSeconds).toBe(30);
+        expect(chart.bars[0]?.segments).toHaveLength(5);
+        expect(chart.bars[0]?.segments[4]?.seconds).toBe(30);
     });
 
     it('breaks ties in the top four deterministically by name', () => {
@@ -394,11 +552,14 @@ describe('buildDailyChart', () => {
             makeRule({ id: `r-${index}`, name, dailyLimitSeconds: 3_600 }),
         );
         const config = makeConfig(rules);
-        const dayRules = Object.fromEntries(rules.map((rule) => [rule.id, makeRuleDay(60)]));
-        const days = [makeDay(TODAY, dayRules)];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const days = [
+            makeDay(TODAY, {
+                sessions: rules.map((rule, index) => sessionOn(TODAY, rule.id, 9, index, 60)),
+            }),
+        ];
+        const evaluation = evaluateDays(config, days);
 
-        const chart = buildDailyChart(config, days, evaluation, 1);
+        const chart = buildDailyChart(config, days, makeRuntime(), evaluation, 1);
 
         expect(chart.series.map((entry) => entry.label)).toEqual([
             'Alpha',
@@ -412,11 +573,11 @@ describe('buildDailyChart', () => {
     it('thins X labels for a 30-day range', () => {
         const config = makeConfig([makeRule()]);
         const days = rangeDates(TODAY, 30).map((date) =>
-            makeDay(date, { 'rule-1': makeRuleDay(60) }),
+            makeDay(date, { sessions: [sessionOn(date, 'rule-1', 9, 0, 60)] }),
         );
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const chart = buildDailyChart(config, days, evaluation, 30);
+        const chart = buildDailyChart(config, days, makeRuntime(), evaluation, 30);
 
         expect(chart.bars).toHaveLength(30);
         expect(chart.labelIndexes).toEqual([4, 9, 14, 19, 24, 29]);
@@ -424,9 +585,9 @@ describe('buildDailyChart', () => {
 
     it('handles an empty range', () => {
         const config = makeConfig([makeRule()]);
-        const evaluation = evaluate({ config, days: [], runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, []);
 
-        const chart = buildDailyChart(config, [], evaluation, 0);
+        const chart = buildDailyChart(config, [], makeRuntime(), evaluation, 0);
 
         expect(chart.bars).toEqual([]);
         expect(chart.series).toEqual([]);
@@ -437,11 +598,11 @@ describe('buildDailyChart', () => {
     it('labels a day without activity', () => {
         const config = makeConfig([makeRule()]);
         const days = [makeDay(TODAY)];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const chart = buildDailyChart(config, days, evaluation, 1);
+        const chart = buildDailyChart(config, days, makeRuntime(), evaluation, 1);
 
-        expect(chart.bars[0].ariaLabel).toBe('Fri, Jan 16: no activity');
+        expect(chart.bars[0]?.ariaLabel).toBe('Fri, Jan 16: no activity');
         expect(chart.series).toEqual([]);
     });
 });
@@ -488,88 +649,82 @@ describe('buildHourOfDay', () => {
         makeRule({ id: 'rule-2', name: 'Two' }),
     ]);
 
-    it('sums the per-hour buckets over the range and all rules', () => {
+    it('splits sessions into hour buckets over the range and all rules', () => {
         const days = [
             makeDay('2026-01-15', {
-                'rule-1': makeRuleDay(5_400, {
-                    secondsByHour: hours({ 9: 3_600, 10: 1_800 }),
-                    sessionsByHour: hours({ 9: 2 }),
-                }),
-                'rule-2': makeRuleDay(600, { secondsByHour: hours({ 10: 600 }) }),
+                sessions: [
+                    sessionOn('2026-01-15', 'rule-1', 9, 0, 3_600),
+                    sessionOn('2026-01-15', 'rule-1', 10, 0, 1_800),
+                    sessionOn('2026-01-15', 'rule-2', 10, 0, 600),
+                ],
             }),
             makeDay(TODAY, {
-                'rule-1': makeRuleDay(600, { secondsByHour: hours({ 10: 600 }) }),
+                sessions: [sessionOn(TODAY, 'rule-1', 10, 0, 600)],
             }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const data = buildHourOfDay(days, evaluation, 7, 'time', null);
+        const data = buildHourOfDay(config, days, makeRuntime(), evaluation, 7, 'time', null);
 
-        expect(data.cells[9].seconds).toBe(3_600);
-        expect(data.cells[10].seconds).toBe(3_000);
-        expect(data.cells[9].sessions).toBe(2);
+        expect(data.cells[9]?.seconds).toBe(3_600);
+        expect(data.cells[10]?.seconds).toBe(2_400);
+        expect(data.cells[9]?.sessions).toBe(1);
+        expect(data.cells[10]?.sessions).toBe(2);
         expect(data.maxValue).toBe(3_600);
-        expect(data.totalValue).toBe(6_600);
+        expect(data.totalValue).toBe(6_000);
     });
 
-    it("adds today's in-flight seconds to the current hour without double counting", () => {
+    it("puts today's in-flight seconds in their own hour", () => {
         const days = [
             makeDay(TODAY, {
-                'rule-1': makeRuleDay(100, { secondsByHour: hours({ 10: 100 }) }),
+                sessions: [sessionOn(TODAY, 'rule-1', 9, 0, 100)],
             }),
         ];
-        const evaluation = evaluate({
-            config,
-            days,
-            runtime: makeRuntime({ tracking: tracking('rule-1', 20) }),
-            now: NOW,
-        });
+        const runtime = makeRuntime({ open: [openSession('rule-1', 20)] });
+        const evaluation = evaluateDays(config, days, runtime);
 
-        const data = buildHourOfDay(days, evaluation, 1, 'time', null);
+        const data = buildHourOfDay(config, days, runtime, evaluation, 1, 'time', null);
 
-        expect(data.cells[10].seconds).toBe(120);
-        expect(data.cells[10].sessions).toBe(0);
+        expect(data.cells[9]?.seconds).toBe(120);
+        expect(data.cells[10]?.seconds).toBe(0);
     });
 
-    it('switches the metric to session starts', () => {
+    it('counts session starts from runs', () => {
         const days = [
             makeDay(TODAY, {
-                'rule-1': makeRuleDay(600, {
-                    secondsByHour: hours({ 8: 600 }),
-                    sessionsByHour: hours({ 8: 3 }),
-                }),
+                sessions: [
+                    sessionOn(TODAY, 'rule-1', 8, 0, 60),
+                    sessionOn(TODAY, 'rule-1', 8, 5, 60),
+                    sessionOn(TODAY, 'rule-1', 8, 10, 60),
+                ],
             }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const data = buildHourOfDay(days, evaluation, 1, 'sessions', null);
+        const data = buildHourOfDay(config, days, makeRuntime(), evaluation, 1, 'sessions', null);
 
-        expect(data.cells[8].value).toBe(3);
+        expect(data.cells[8]?.value).toBe(3);
         expect(data.maxValue).toBe(3);
-        expect(data.cells[8].ariaLabel).toBe('8 AM: 3 sessions');
+        expect(data.cells[8]?.ariaLabel).toBe('8 AM: 3 sessions');
     });
 
     it('filters by rule and labels the columns for screen readers', () => {
         const days = [
             makeDay(TODAY, {
-                'rule-1': makeRuleDay(600, {
-                    secondsByHour: hours({ 7: 600 }),
-                    sessionsByHour: hours({ 7: 1 }),
-                }),
-                'rule-2': makeRuleDay(1_200, {
-                    secondsByHour: hours({ 8: 1_200 }),
-                    sessionsByHour: hours({ 8: 2 }),
-                }),
+                sessions: [
+                    sessionOn(TODAY, 'rule-1', 7, 0, 600),
+                    sessionOn(TODAY, 'rule-2', 8, 0, 1_200),
+                ],
             }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
-        const data = buildHourOfDay(days, evaluation, 1, 'time', 'rule-1');
+        const data = buildHourOfDay(config, days, makeRuntime(), evaluation, 1, 'time', 'rule-1');
 
-        expect(data.cells[7].seconds).toBe(600);
-        expect(data.cells[8].seconds).toBe(0);
-        expect(data.cells[0].ariaLabel).toBe('12 AM: 0 s');
-        expect(data.cells[7].ariaLabel).toBe('7 AM: 10 min');
+        expect(data.cells[7]?.seconds).toBe(600);
+        expect(data.cells[8]?.seconds).toBe(0);
+        expect(data.cells[0]?.ariaLabel).toBe('12 AM: 0 s');
+        expect(data.cells[7]?.ariaLabel).toBe('7 AM: 10 min');
     });
 });
 
@@ -589,11 +744,11 @@ describe('buildExemption', () => {
     it('sums exempt seconds over the range and reports today', () => {
         const config = makeConfig([makeRule()]);
         const days = [
-            makeDay('2026-01-01', {}, 999),
-            makeDay('2026-01-10', {}, 60),
-            makeDay(TODAY, {}, 30),
+            makeDay('2026-01-01', { exemptSeconds: 999 }),
+            makeDay('2026-01-10', { exemptSeconds: 60 }),
+            makeDay(TODAY, { exemptSeconds: 30 }),
         ];
-        const evaluation = evaluate({ config, days, runtime: makeRuntime(), now: NOW });
+        const evaluation = evaluateDays(config, days);
 
         expect(buildExemption(days, evaluation, 7)).toEqual({
             rangeSeconds: 90,

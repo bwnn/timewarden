@@ -1,26 +1,17 @@
 /**
- * Backup export/import (format version 2).
+ * Backup export/import.
  *
- * Export produces `{ format, version, exportedAt, config, days? }`. Import
- * re-validates everything: parsing never touches storage, and a backup is
- * rejected as a whole instead of being partially restored.
+ * A backup is a config plus an export timestamp and an optional history (today
+ * included). Import re-validates everything: parsing never touches storage,
+ * and a backup is rejected as a whole instead of being partially restored.
  */
 
-import type { Config, Day, RuleDay } from './model';
+import type { Backup, BlockReason, Config, Day, RuleDay, Session, Visit } from './model';
 import { isValidDateString, validateConfig } from './validate';
 
-export const BACKUP_FORMAT = 'timewarden-backup';
-export const BACKUP_VERSION = 2;
+const NOT_BACKUP = 'This file is not a TimeWarden backup.';
 
-export interface BackupFile {
-    format: typeof BACKUP_FORMAT;
-    version: typeof BACKUP_VERSION;
-    exportedAt: string;
-    config: Config;
-    days?: Day[];
-}
-
-export type ParseBackupResult = { ok: true; backup: BackupFile } | { ok: false; error: string };
+export type ParseBackupResult = { ok: true; backup: Backup } | { ok: false; error: string };
 
 export interface BackupSummary {
     ruleCount: number;
@@ -28,26 +19,25 @@ export interface BackupSummary {
     exportedAt: string;
 }
 
-/** Build a backup value; `days` is omitted when null. */
-export function buildBackup(config: Config, days: readonly Day[] | null, now: number): BackupFile {
-    const backup: BackupFile = {
-        format: BACKUP_FORMAT,
-        version: BACKUP_VERSION,
+/** Build a backup value; `history` is omitted when null. */
+export function buildBackup(config: Config, history: readonly Day[] | null, now: number): Backup {
+    const backup: Backup = {
         exportedAt: new Date(now).toISOString(),
-        config: structuredClone(config),
+        rules: structuredClone(config.rules),
+        settings: structuredClone(config.settings),
     };
-    if (days !== null) backup.days = structuredClone([...days]);
+    if (history !== null) backup.history = structuredClone([...history]);
     return backup;
 }
 
-export function backupToJson(backup: BackupFile): string {
-    return JSON.stringify(backup, null, 2);
+export function backupToJson(backup: Backup): string {
+    return JSON.stringify(backup);
 }
 
-export function summarizeBackup(backup: BackupFile): BackupSummary {
+export function summarizeBackup(backup: Backup): BackupSummary {
     return {
-        ruleCount: backup.config.rules.length,
-        dayCount: backup.days?.length ?? 0,
+        ruleCount: backup.rules.length,
+        dayCount: backup.history?.length ?? 0,
         exportedAt: backup.exportedAt,
     };
 }
@@ -66,39 +56,21 @@ export function parseBackup(text: string): ParseBackupResult {
     } catch (error) {
         return {
             ok: false,
-            error: error instanceof Error ? error.message : 'This file is not a TimeWarden backup.',
+            error: error instanceof Error ? error.message : NOT_BACKUP,
         };
     }
 }
 
-function parseBackupValue(raw: unknown): BackupFile {
-    const root = expectRecord(raw, 'This file');
+function parseBackupValue(raw: unknown): Backup {
+    if (!isRecord(raw)) throw new Error(NOT_BACKUP);
+    if (raw.rules === undefined || raw.settings === undefined) throw new Error(NOT_BACKUP);
 
-    if (root.format !== BACKUP_FORMAT) {
-        throw new Error('This file is not a TimeWarden backup (format marker is missing).');
-    }
-
-    const version = root.version;
-    if (typeof version !== 'number') {
-        throw new Error('This backup is missing its format version.');
-    }
-    if (version < BACKUP_VERSION) {
-        throw new Error(
-            `This backup uses format version ${version}. Older backups are not supported; export a new one.`,
-        );
-    }
-    if (version > BACKUP_VERSION) {
-        throw new Error(
-            `This backup uses format version ${version}, which is newer than this build supports (${BACKUP_VERSION}).`,
-        );
-    }
-
-    const exportedAt = expectString(root.exportedAt, 'exportedAt');
+    const exportedAt = expectString(raw.exportedAt, 'exportedAt');
     if (!Number.isFinite(Date.parse(exportedAt))) {
         throw new Error('The backup export date is not a valid timestamp.');
     }
 
-    const config = validateConfig(root.config);
+    const config = validateConfig({ rules: raw.rules, settings: raw.settings });
     if (!config.ok) {
         const first = config.errors[0];
         const detail = first
@@ -107,16 +79,24 @@ function parseBackupValue(raw: unknown): BackupFile {
         throw new Error(`The backup config is invalid (${detail}).`);
     }
 
-    const backup: BackupFile = {
-        format: BACKUP_FORMAT,
-        version: BACKUP_VERSION,
+    const backup: Backup = {
         exportedAt,
-        config: config.value,
+        rules: config.value.rules,
+        settings: config.value.settings,
     };
 
-    if (root.days !== undefined) {
-        if (!Array.isArray(root.days)) throw new Error('The backup days must be a list.');
-        backup.days = root.days.map((value, index) => parseDay(value, `days.${index}`));
+    if (raw.history !== undefined) {
+        if (!Array.isArray(raw.history)) throw new Error('The backup history must be a list.');
+        const seen = new Set<string>();
+        backup.history = raw.history.map((value, index) => {
+            const day = parseDay(value, `history.${index}`);
+            if (seen.has(day.date)) {
+                throw new Error(`history.${index}.date is listed twice.`);
+            }
+            seen.add(day.date);
+            return day;
+        });
+        backup.history.sort((a, b) => a.date.localeCompare(b.date));
     }
 
     return backup;
@@ -128,54 +108,92 @@ function parseDay(value: unknown, label: string): Day {
     const date = expectString(day.date, `${label}.date`);
     if (!isValidDateString(date)) throw new Error(`${label}.date is not a valid date.`);
 
-    const rulesValue = expectRecord(day.rules, `${label}.rules`);
-    const rules: Record<string, RuleDay> = {};
-    for (const [ruleId, ruleValue] of Object.entries(rulesValue)) {
-        rules[ruleId] = parseRuleDay(ruleValue, `${label}.rules.${ruleId}`);
-    }
+    const rules = expectArray(day.rules, `${label}.rules`).map((value, index) =>
+        parseRuleDay(value, `${label}.rules.${index}`),
+    );
+    const sessions = expectArray(day.sessions, `${label}.sessions`).map((value, index) =>
+        parseSession(value, `${label}.sessions.${index}`),
+    );
+    const visits = expectArray(day.visits, `${label}.visits`).map((value, index) =>
+        parseVisit(value, `${label}.visits.${index}`),
+    );
 
     return {
         date,
-        rules,
         exemptSeconds: expectNumber(day.exemptSeconds, `${label}.exemptSeconds`),
+        rules,
+        sessions,
+        visits,
     };
+}
+
+const BLOCK_REASONS: ReadonlySet<string> = new Set<BlockReason>([
+    'dailyLimit',
+    'weeklyLimit',
+    'blockedHours',
+    'focus',
+]);
+
+function parseVisit(value: unknown, label: string): Visit {
+    const visit = expectRecord(value, label);
+    const parsed: Visit = {
+        at: expectNumber(visit.at, `${label}.at`),
+        url: expectString(visit.url, `${label}.url`),
+        ruleIds: expectStringArray(visit.ruleIds, `${label}.ruleIds`),
+    };
+    if (visit.blocked === undefined) return parsed;
+
+    const blocked = expectRecord(visit.blocked, `${label}.blocked`);
+    const reason = expectString(blocked.reason, `${label}.blocked.reason`);
+    if (!BLOCK_REASONS.has(reason)) {
+        throw new Error(`${label}.blocked.reason must be one of ${[...BLOCK_REASONS].join(', ')}.`);
+    }
+    parsed.blocked = {
+        ruleId: expectString(blocked.ruleId, `${label}.blocked.ruleId`),
+        reason: reason as BlockReason,
+    };
+    return parsed;
 }
 
 function parseRuleDay(value: unknown, label: string): RuleDay {
     const ruleDay = expectRecord(value, label);
-
-    const limits = expectRecord(ruleDay.limits, `${label}.limits`);
-    const weekly = limits.weeklySeconds;
-    if (weekly !== null && typeof weekly !== 'number') {
-        throw new Error(`${label}.limits.weeklySeconds must be a number or null.`);
-    }
+    const weekly = ruleDay.weeklyLimitSeconds;
 
     return {
-        seconds: expectNumber(ruleDay.seconds, `${label}.seconds`),
-        bySite: expectNumberRecord(ruleDay.bySite, `${label}.bySite`),
-        visits: expectInteger(ruleDay.visits, `${label}.visits`),
-        limits: {
-            dailySeconds: expectNumber(limits.dailySeconds, `${label}.limits.dailySeconds`),
-            weeklySeconds: weekly,
-        },
+        ruleId: expectString(ruleDay.ruleId, `${label}.ruleId`),
+        dailyLimitSeconds: expectNumber(ruleDay.dailyLimitSeconds, `${label}.dailyLimitSeconds`),
+        weeklyLimitSeconds:
+            weekly === null ? null : expectNumber(weekly, `${label}.weeklyLimitSeconds`),
         notified: expectStringArray(ruleDay.notified, `${label}.notified`),
-        blocks: expectInteger(ruleDay.blocks, `${label}.blocks`),
-        firstBlockedAt: expectNullableNumber(ruleDay.firstBlockedAt, `${label}.firstBlockedAt`),
-        sessions: expectInteger(ruleDay.sessions, `${label}.sessions`),
-        longestSessionSeconds: expectNumber(
-            ruleDay.longestSessionSeconds,
-            `${label}.longestSessionSeconds`,
-        ),
-        secondsByHour: expectHourArray(ruleDay.secondsByHour, `${label}.secondsByHour`),
-        sessionsByHour: expectHourArray(ruleDay.sessionsByHour, `${label}.sessionsByHour`),
     };
 }
 
+function parseSession(value: unknown, label: string): Session {
+    const session = expectRecord(value, label);
+    const start = expectNumber(session.start, `${label}.start`);
+    const end = expectNumber(session.end, `${label}.end`);
+    if (start >= end) throw new Error(`${label}.end must be after start.`);
+
+    return {
+        ruleId: expectString(session.ruleId, `${label}.ruleId`),
+        site: expectString(session.site, `${label}.site`),
+        start,
+        end,
+    };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function expectRecord(value: unknown, label: string): Record<string, unknown> {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-        throw new Error(`${label} must be an object.`);
-    }
-    return value as Record<string, unknown>;
+    if (!isRecord(value)) throw new Error(`${label} must be an object.`);
+    return value;
+}
+
+function expectArray(value: unknown, label: string): unknown[] {
+    if (!Array.isArray(value)) throw new Error(`${label} must be a list.`);
+    return value;
 }
 
 function expectString(value: unknown, label: string): string {
@@ -190,40 +208,9 @@ function expectNumber(value: unknown, label: string): number {
     return value;
 }
 
-function expectNullableNumber(value: unknown, label: string): number | null {
-    if (value === null) return null;
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-        throw new Error(`${label} must be a number or null.`);
-    }
-    return value;
-}
-
-function expectInteger(value: unknown, label: string): number {
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-        throw new Error(`${label} must be a non-negative whole number.`);
-    }
-    return value;
-}
-
 function expectStringArray(value: unknown, label: string): string[] {
     if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
         throw new Error(`${label} must be a list of strings.`);
     }
     return [...value];
-}
-
-function expectHourArray(value: unknown, label: string): number[] {
-    if (!Array.isArray(value) || value.length !== 24) {
-        throw new Error(`${label} must be 24 numbers.`);
-    }
-    return value.map((item) => expectNumber(item, label));
-}
-
-function expectNumberRecord(value: unknown, label: string): Record<string, number> {
-    const record = expectRecord(value, label);
-    const result: Record<string, number> = {};
-    for (const [key, item] of Object.entries(record)) {
-        result[key] = expectNumber(item, `${label}.${key}`);
-    }
-    return result;
 }

@@ -9,9 +9,10 @@
 
 import type { BlockReason, Config, Day, Focus, Rule, RuleDay, Runtime, TrackReason } from './model';
 import { nextThresholdAt } from './notify';
-import { dayFor, nextResetMs, nextWeekResetMs, weekDates } from './periods';
-import { matchingRules } from './rules';
+import { dayFor, dayStartMs, nextResetMs, nextWeekResetMs, weekDates } from './periods';
+import { rulesForUrl } from './rules';
 import { isInBlockWindow, nextScheduleBoundary } from './schedule';
+import { ruleSeconds } from './sessions';
 
 export interface EvalInput {
     config: Config;
@@ -46,7 +47,7 @@ export interface Evaluation {
     rules: Record<string, RuleStatus>;
     /** Only while a session is active. */
     focus: Focus | null;
-    exemption: { ruleId: string; tabId: number; active: boolean; startsAt: number } | null;
+    exemption: { tabId: number; active: boolean; startsAt: number } | null;
     /** Allowance minus today's exempt seconds and in-flight exempt time. */
     exemptLeftSeconds: number;
     /** Earliest future ms when any output could change with no new events. */
@@ -55,10 +56,17 @@ export interface Evaluation {
 
 interface SharedTotals {
     today: string;
+    todayStartMs: number;
     weekDates: string[];
     todayDay: Day | null;
+    daysByDate: Map<string, Day>;
     earlierWeekSeconds: Record<string, number>;
     firedKeys: Map<string, Set<string>>;
+}
+
+function ruleDayOf(day: Day | null | undefined, ruleId: string): RuleDay | null {
+    if (!day) return null;
+    return day.rules.find((candidate) => candidate.ruleId === ruleId) ?? null;
 }
 
 function buildTotals(config: Config, days: readonly Day[], now: number): SharedTotals {
@@ -71,8 +79,15 @@ function buildTotals(config: Config, days: readonly Day[], now: number): SharedT
         if (date === today) continue;
         const day = daysByDate.get(date);
         if (!day) continue;
-        for (const [ruleId, ruleDay] of Object.entries(day.rules)) {
-            earlierWeekSeconds[ruleId] = (earlierWeekSeconds[ruleId] ?? 0) + ruleDay.seconds;
+        const perRule = new Map<string, number>();
+        for (const session of day.sessions) {
+            perRule.set(
+                session.ruleId,
+                (perRule.get(session.ruleId) ?? 0) + (session.end - session.start) / 1_000,
+            );
+        }
+        for (const [ruleId, seconds] of perRule) {
+            earlierWeekSeconds[ruleId] = (earlierWeekSeconds[ruleId] ?? 0) + seconds;
         }
     }
 
@@ -81,11 +96,11 @@ function buildTotals(config: Config, days: readonly Day[], now: number): SharedT
     for (const date of dates) {
         const day = daysByDate.get(date);
         if (!day) continue;
-        for (const [ruleId, ruleDay] of Object.entries(day.rules)) {
-            let keys = firedKeys.get(ruleId);
+        for (const ruleDay of day.rules) {
+            let keys = firedKeys.get(ruleDay.ruleId);
             if (!keys) {
                 keys = new Set();
-                firedKeys.set(ruleId, keys);
+                firedKeys.set(ruleDay.ruleId, keys);
             }
             for (const key of ruleDay.notified) {
                 if (date !== today && key.startsWith('daily:')) continue;
@@ -96,17 +111,33 @@ function buildTotals(config: Config, days: readonly Day[], now: number): SharedT
 
     return {
         today,
+        todayStartMs: dayStartMs(today, config.settings.resetTime),
         weekDates: dates,
         todayDay: daysByDate.get(today) ?? null,
+        daysByDate,
         earlierWeekSeconds,
         firedKeys,
     };
 }
 
-function inFlightSeconds(runtime: Runtime, ruleId: string, now: number): number {
-    const tracking = runtime.tracking[ruleId];
-    if (!tracking) return 0;
-    return Math.max(0, (now - tracking.startedAt) / 1_000);
+/** Seconds each open stretch of the rule has accumulated since today started. */
+function inFlightSeconds(totals: SharedTotals, runtime: Runtime, ruleId: string, now: number) {
+    let total = 0;
+    for (const open of runtime.open) {
+        if (open.ruleId !== ruleId) continue;
+        total += Math.max(0, (now - Math.max(open.start, totals.todayStartMs)) / 1_000);
+    }
+    return total;
+}
+
+function trackingReason(runtime: Runtime, ruleId: string): TrackReason | null {
+    let audible = false;
+    for (const open of runtime.open) {
+        if (open.ruleId !== ruleId) continue;
+        if (open.reason === 'focused') return 'focused';
+        audible = true;
+    }
+    return audible ? 'audible' : null;
 }
 
 function evaluateRule(
@@ -117,14 +148,14 @@ function evaluateRule(
     now: number,
     focus: Focus | null,
 ): RuleStatus {
-    const ruleDay: RuleDay | null = totals.todayDay?.rules[rule.id] ?? null;
+    const ruleDay = ruleDayOf(totals.todayDay, rule.id);
     const earlier = totals.earlierWeekSeconds[rule.id] ?? 0;
-    const inFlight = inFlightSeconds(runtime, rule.id, now);
+    const inFlight = inFlightSeconds(totals, runtime, rule.id, now);
 
-    const dailyLimitSeconds = ruleDay?.limits.dailySeconds ?? rule.dailyLimitSeconds;
-    const weeklyLimitSeconds = ruleDay ? ruleDay.limits.weeklySeconds : rule.weeklyLimitSeconds;
+    const dailyLimitSeconds = ruleDay?.dailyLimitSeconds ?? rule.dailyLimitSeconds;
+    const weeklyLimitSeconds = ruleDay ? ruleDay.weeklyLimitSeconds : rule.weeklyLimitSeconds;
 
-    const usedTodaySeconds = (ruleDay?.seconds ?? 0) + inFlight;
+    const usedTodaySeconds = ruleSeconds(totals.todayDay, rule.id) + inFlight;
     const usedWeekSeconds = earlier + usedTodaySeconds;
 
     const weeklyLeftAtDayStart = weeklyLimitSeconds === null ? null : weeklyLimitSeconds - earlier;
@@ -139,9 +170,8 @@ function evaluateRule(
     const remainingWeekSeconds =
         weeklyLimitSeconds === null ? null : Math.max(0, weeklyLimitSeconds - usedWeekSeconds);
 
-    const graceRecord = runtime.grace[rule.id];
-    const graceActive =
-        graceRecord !== undefined && graceRecord.date === totals.today && now < graceRecord.endsAt;
+    const graceRecord = runtime.grace.find((entry) => entry.ruleId === rule.id);
+    const graceActive = graceRecord !== undefined && now < graceRecord.endsAt;
     const exhausted = remainingTodaySeconds <= 0;
 
     let block: RuleStatus['block'] = null;
@@ -152,24 +182,22 @@ function evaluateRule(
     } else if (exhausted) {
         block = cappedByWeekly
             ? {
-                  reason: 'weekly',
+                  reason: 'weeklyLimit',
                   until: nextWeekResetMs(
                       now,
                       config.settings.resetTime,
                       config.settings.weekStartDay,
                   ),
               }
-            : { reason: 'limit', until: nextResetMs(now, config.settings.resetTime) };
+            : { reason: 'dailyLimit', until: nextResetMs(now, config.settings.resetTime) };
     }
 
     // Grace shields only the budget reasons: schedule and focus still apply.
-    if (!block && rule.schedules.length > 0) {
-        const window = isInBlockWindow(rule.schedules, new Date(now));
-        if (window.active) block = { reason: 'schedule', until: window.endsAt.getTime() };
+    if (!block && rule.blockedHours.length > 0) {
+        const window = isInBlockWindow(rule.blockedHours, new Date(now));
+        if (window.active) block = { reason: 'blockedHours', until: window.endsAt.getTime() };
     }
     if (!block && focus) block = { reason: 'focus', until: focus.endsAt };
-
-    const tracking = runtime.tracking[rule.id];
 
     return {
         ruleId: rule.id,
@@ -181,7 +209,7 @@ function evaluateRule(
         cappedByWeekly,
         remainingTodaySeconds,
         remainingWeekSeconds,
-        tracking: tracking ? tracking.reason : null,
+        tracking: trackingReason(runtime, rule.id),
         grace,
         block,
     };
@@ -228,15 +256,13 @@ function earliestChange(
             consider(nextThresholdAt(rule, config.settings, status, fired, now));
         }
 
-        if (rule.schedules.length > 0) {
-            const boundary = nextScheduleBoundary(rule.schedules, new Date(now));
+        if (rule.blockedHours.length > 0) {
+            const boundary = nextScheduleBoundary(rule.blockedHours, new Date(now));
             consider(boundary?.getTime());
         }
     }
 
-    for (const grace of Object.values(runtime.grace)) {
-        if (grace.date === totals.today) consider(grace.endsAt);
-    }
+    for (const grace of runtime.grace) consider(grace.endsAt);
 
     if (focus) consider(focus.endsAt);
 
@@ -276,7 +302,6 @@ export function evaluate(input: EvalInput): Evaluation {
         focus,
         exemption: exemption
             ? {
-                  ruleId: exemption.ruleId,
                   tabId: exemption.tabId,
                   active: exemption.startsAt <= now,
                   startsAt: exemption.startsAt,
@@ -297,7 +322,7 @@ export function isUrlBlocked(
     config: Config,
     evaluation: Evaluation,
 ): { rule: Rule; reason: BlockReason } | null {
-    for (const rule of matchingRules(url, config.rules)) {
+    for (const { rule } of rulesForUrl(url, config.rules)) {
         const status = evaluation.rules[rule.id];
         if (status?.block) return { rule, reason: status.block.reason };
     }

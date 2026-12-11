@@ -6,7 +6,7 @@ import Button from '../../ui/components/Button.svelte';
 import Icon from '../../ui/components/Icon.svelte';
 import Meter from '../../ui/components/Meter.svelte';
 import Tag from '../../ui/components/Tag.svelte';
-import { limitSummary, schedulesLabel } from '../draft';
+import { blockedHoursLabel, limitSummary } from '../draft';
 
 interface Props {
     rule: Rule;
@@ -59,11 +59,11 @@ const overBudget = $derived(budgetSeconds !== null && usedSeconds >= budgetSecon
                     <dt class="sr-only">Limits</dt>
                     <dd>{limitSummary(rule)}</dd>
                 </div>
-                {#if rule.schedules.length > 0}
+                {#if rule.blockedHours.length > 0}
                     <div class="flex items-center gap-1.5">
                         <Icon name="calendar" size={14} />
                         <dt class="sr-only">Blocked hours</dt>
-                        <dd>{schedulesLabel(rule.schedules)}</dd>
+                        <dd>{blockedHoursLabel(rule.blockedHours)}</dd>
                     </div>
                 {/if}
                 <div class="flex items-center gap-1.5">

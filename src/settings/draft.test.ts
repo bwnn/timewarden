@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '$core/defaults';
 import type { Settings, Weekday } from '$core/model';
 import type { FieldError } from '$core/validate';
-import { makeDay, makeRule, makeRuleDay } from '../test/factories';
+import { at, makeDay, makeRule, makeSession } from '../test/factories';
 import {
+    blockedHoursLabel,
+    blockedHoursWindowLabel,
     DEFAULT_WEEKLY_LIMIT_SECONDS,
     draftFromRule,
     errorAt,
@@ -11,8 +13,6 @@ import {
     firstErrorUnder,
     limitSummary,
     ruleFromDraft,
-    scheduleLabel,
-    schedulesLabel,
     usedTodaySeconds,
     weekdaysLabel,
 } from './draft';
@@ -52,7 +52,7 @@ describe('draftFromRule', () => {
         const rule = makeRule();
         const draft = draftFromRule(rule, DEFAULTS);
         draft.rule.patterns.push('other.test');
-        draft.dailyCustom.push({ id: 'x', enabled: true, kind: 'timeLeft', value: 60 });
+        draft.dailyCustom.push({ enabled: true, kind: 'timeLeft', value: 60 });
 
         expect(rule.patterns).toEqual(['example.com']);
         expect(DEFAULTS.daily).toHaveLength(1);
@@ -75,13 +75,13 @@ describe('ruleFromDraft', () => {
         expect(ruleFromDraft(draft).notifications).toEqual({});
 
         draft.dailyMode = 'custom';
-        draft.dailyCustom = [{ id: 'a', enabled: true, kind: 'percentUsed', value: 80 }];
+        draft.dailyCustom = [{ enabled: true, kind: 'percentUsed', value: 80 }];
         draft.weeklyEnabled = true;
         draft.weeklyMode = 'custom';
         draft.weeklyCustom = [];
 
         expect(ruleFromDraft(draft).notifications).toEqual({
-            daily: [{ id: 'a', enabled: true, kind: 'percentUsed', value: 80 }],
+            daily: [{ enabled: true, kind: 'percentUsed', value: 80 }],
             weekly: [],
         });
     });
@@ -99,7 +99,7 @@ describe('ruleFromDraft', () => {
         const draft = draftFromRule(makeRule(), DEFAULTS);
         const rule = ruleFromDraft(draft);
         rule.patterns.push('other.test');
-        draft.rule.schedules.push({ id: 's', days: [1], start: '09:00', end: '10:00' });
+        draft.rule.blockedHours.push({ days: [1], start: '09:00', end: '10:00' });
 
         expect(ruleFromDraft(draft).patterns).toEqual(['example.com']);
         expect(rule.patterns).toEqual(['example.com', 'other.test']);
@@ -146,22 +146,22 @@ describe('weekdaysLabel', () => {
     });
 });
 
-describe('schedule summaries', () => {
+describe('blocked hours summaries', () => {
     it('includes days, times and a midnight note', () => {
         expect(
-            scheduleLabel({ id: 'a', days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }),
+            blockedHoursWindowLabel({ days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }),
         ).toBe('Mon–Fri 09:00–17:00');
-        expect(scheduleLabel({ id: 'b', days: [0], start: '22:00', end: '06:00' })).toBe(
+        expect(blockedHoursWindowLabel({ days: [0], start: '22:00', end: '06:00' })).toBe(
             'Sun 22:00–06:00 (next day)',
         );
     });
 
     it('covers the empty list and several windows', () => {
-        expect(schedulesLabel([])).toBe('No blocked hours');
+        expect(blockedHoursLabel([])).toBe('No blocked hours');
         expect(
-            schedulesLabel([
-                { id: 'a', days: [1], start: '09:00', end: '10:00' },
-                { id: 'b', days: [6], start: '12:00', end: '13:00' },
+            blockedHoursLabel([
+                { days: [1], start: '09:00', end: '10:00' },
+                { days: [6], start: '12:00', end: '13:00' },
             ]),
         ).toBe('Mon 09:00–10:00 · Sat 12:00–13:00');
     });
@@ -177,10 +177,13 @@ describe('limitSummary', () => {
 });
 
 describe('usedTodaySeconds', () => {
-    const day = makeDay('2026-01-16', { 'rule-1': makeRuleDay(120) });
+    const start = at(2026, 1, 16, 9, 0);
+    const day = makeDay('2026-01-16', {
+        sessions: [makeSession('rule-1', start, start + 120_000)],
+    });
     const evaluation = { today: '2026-01-16', rules: {} };
 
-    it('prefers the evaluation and falls back to the stored day', () => {
+    it('prefers the evaluation and falls back to the stored sessions', () => {
         expect(
             usedTodaySeconds(
                 [day],

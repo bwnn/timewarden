@@ -22,9 +22,8 @@ function buildRules(): Rule[] {
             enabled: true,
             dailyLimitSeconds: 3_600,
             weeklyLimitSeconds: index % 2 === 0 ? 25_200 : null,
-            schedules: [],
+            blockedHours: [],
             notifications: {},
-            createdAt: '2026-01-01T00:00:00.000Z',
         };
     });
 }
@@ -36,44 +35,42 @@ function buildDays(rules: readonly Rule[]): Day[] {
     }
 
     return dates.map((date, dateIndex) => {
-        const ruleDays: Day['rules'] = {};
+        const ruleDays: Day['rules'] = [];
+        const sessions: Day['sessions'] = [];
         for (const [ruleIndex, rule] of rules.entries()) {
             const seconds = (ruleIndex * 7 + dateIndex * 13) % 1_800;
-            ruleDays[rule.id] = {
-                seconds,
-                bySite: { [rule.patterns[0]]: seconds },
-                visits: dateIndex % 4,
-                limits: {
-                    dailySeconds: rule.dailyLimitSeconds,
-                    weeklySeconds: rule.weeklyLimitSeconds,
-                },
+            ruleDays.push({
+                ruleId: rule.id,
+                dailyLimitSeconds: rule.dailyLimitSeconds,
+                weeklyLimitSeconds: rule.weeklyLimitSeconds,
                 notified: [],
-                blocks: 0,
-                firstBlockedAt: null,
-                sessions: dateIndex % 3,
-                longestSessionSeconds: dateIndex * 10,
-                secondsByHour: new Array<number>(24).fill(0),
-                sessionsByHour: new Array<number>(24).fill(0),
-            };
+            });
+            sessions.push({
+                ruleId: rule.id,
+                site: rule.patterns[0] as string,
+                start: NOW - seconds * 1_000 - 60_000,
+                end: NOW - 60_000,
+            });
         }
-        return { date, rules: ruleDays, exemptSeconds: 0 };
+        return { date, rules: ruleDays, sessions, visits: [], exemptSeconds: 0 };
     });
 }
 
 function buildInput(): EvalInput {
     const rules = buildRules();
-    const tracking: Runtime['tracking'] = {};
+    const open: Runtime['open'] = [];
     for (const rule of rules.slice(0, TRACKED_COUNT)) {
-        tracking[rule.id] = {
-            startedAt: NOW - 30_000,
-            sessionStartedAt: NOW - 120_000,
+        open.push({
+            ruleId: rule.id,
+            site: rule.patterns[0] as string,
             reason: 'focused',
-            site: rule.patterns[0],
-        };
+            start: NOW - 120_000,
+            lastSeen: NOW - 30_000,
+        });
     }
 
     const config: Config = { rules, settings: makeSettings() };
-    const runtime: Runtime = { tracking, exemption: null, grace: {}, focus: null };
+    const runtime: Runtime = { open, exemption: null, grace: [], focus: null };
     return { config, days: buildDays(rules), runtime, now: NOW };
 }
 

@@ -9,12 +9,12 @@ import {
 } from '$core/defaults';
 import type { Rule, Settings } from '$core/model';
 import { validateRule } from '$core/validate';
+import BlockedHoursEditor from '../../ui/components/BlockedHoursEditor.svelte';
 import Button from '../../ui/components/Button.svelte';
 import DurationInput from '../../ui/components/DurationInput.svelte';
 import Field from '../../ui/components/Field.svelte';
 import Input from '../../ui/components/Input.svelte';
 import PatternListEditor from '../../ui/components/PatternListEditor.svelte';
-import ScheduleEditor from '../../ui/components/ScheduleEditor.svelte';
 import SegmentedControl from '../../ui/components/SegmentedControl.svelte';
 import SettingRow from '../../ui/components/SettingRow.svelte';
 import ThresholdListEditor from '../../ui/components/ThresholdListEditor.svelte';
@@ -178,10 +178,10 @@ function save(): void {
                 Sites are blocked during these hours whatever time is left.
             </p>
             <div class="mt-3">
-                <ScheduleEditor
-                    bind:schedules={draft.rule.schedules}
-                    rowErrors={errorsByRow(errors, 'schedules', draft.rule.schedules.length)}
-                    listError={errorAt(errors, 'schedules')}
+                <BlockedHoursEditor
+                    bind:blockedHours={draft.rule.blockedHours}
+                    rowErrors={errorsByRow(errors, 'blockedHours', draft.rule.blockedHours.length)}
+                    listError={errorAt(errors, 'blockedHours')}
                 />
             </div>
         </section>

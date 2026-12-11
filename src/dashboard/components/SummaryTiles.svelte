@@ -28,7 +28,7 @@ const tiles = $derived<Tile[]>([
         value: `${summary.daysWithinBudget} of ${summary.rangeDays} days`,
     },
     {
-        label: 'Budget blocks',
+        label: 'Blocked by limits',
         value: String(summary.budgetBlocks),
     },
 ]);

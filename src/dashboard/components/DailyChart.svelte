@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { Evaluation } from '$core/evaluate';
 import { formatAxisDuration, formatDuration, formatShortDate } from '$core/format';
-import type { Config, Day } from '$core/model';
+import type { Config, Day, Runtime } from '$core/model';
 import Card from '../../ui/components/Card.svelte';
 import SegmentedControl from '../../ui/components/SegmentedControl.svelte';
 import { buildDailyChart } from '../aggregate';
@@ -11,11 +11,12 @@ import DailyChartTable from './DailyChartTable.svelte';
 interface Props {
     config: Config;
     days: Day[];
+    runtime: Runtime;
     evaluation: Evaluation;
     rangeDays: number;
 }
 
-let { config, days, evaluation, rangeDays }: Props = $props();
+let { config, days, runtime, evaluation, rangeDays }: Props = $props();
 
 const H = 240;
 const LEFT = 52;
@@ -29,7 +30,7 @@ const VIEW_OPTIONS = [
     { value: 'table', label: 'Table' },
 ] as const;
 
-const chart = $derived(buildDailyChart(config, days, evaluation, rangeDays));
+const chart = $derived(buildDailyChart(config, days, runtime, evaluation, rangeDays));
 let active = $state<number | null>(null);
 let showTable = $state(false);
 let width = $state(0);
@@ -52,10 +53,17 @@ function xFor(index: number): number {
 const geometry = $derived.by(() =>
     chart.bars.map((bar, index) => {
         let cursor = 0;
+        const segmentTotal = bar.segments.reduce((sum, segment) => sum + segment.seconds, 0);
+        // Overlapping rules share time, so the bar's height is the union. Shrink
+        // the per-rule segments by the same factor to keep the stack inside it.
+        const scale =
+            segmentTotal > bar.totalSeconds && segmentTotal > 0
+                ? bar.totalSeconds / segmentTotal
+                : 1;
         const rects = bar.segments
             .filter((segment) => segment.seconds > 0)
             .map((segment) => {
-                const height = (segment.seconds / axisTop) * plotHeight;
+                const height = ((segment.seconds * scale) / axisTop) * plotHeight;
                 const rect = {
                     ...segment,
                     y: TOP + plotHeight - cursor - height,

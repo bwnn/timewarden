@@ -1,5 +1,6 @@
 <script lang="ts">
 import { formatDuration } from '$core/format';
+import { BLOCK_REASON_LABEL } from '../../ui/block';
 import Badge from '../../ui/components/Badge.svelte';
 import Card from '../../ui/components/Card.svelte';
 import Icon from '../../ui/components/Icon.svelte';
@@ -62,7 +63,7 @@ function toggleSites(id: string): void {
                     <th scope="col" class="px-3 py-2.5 text-right font-medium">Sessions</th>
                     <th scope="col" class="px-3 py-2.5 text-right font-medium">Longest</th>
                     <th scope="col" class="px-3 py-2.5 text-right font-medium">Visits</th>
-                    <th scope="col" class="px-3 py-2.5 text-right font-medium">Blocks</th>
+                    <th scope="col" class="px-3 py-2.5 text-right font-medium">Blocked</th>
                     <th scope="col" class="py-2.5 pl-3 pr-5 font-medium">Today</th>
                 </tr>
             </thead>
@@ -126,7 +127,7 @@ function toggleSites(id: string): void {
                             {row.visits}
                         </td>
                         <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
-                            {row.blocks}
+                            {row.blocked}
                         </td>
                         <td class="w-32 py-2.5 pl-3 pr-5">
                             {#if row.todayBudgetSeconds !== null}
@@ -153,6 +154,17 @@ function toggleSites(id: string): void {
                         <tr id="sites-{row.id}" class="border-t border-[var(--border)]">
                             <td colspan="9" class="bg-[var(--surface-muted)] px-5 py-3">
                                 <SiteBreakdown bySite={row.bySite} />
+                                {#if row.blockedByReason.length > 0}
+                                    <p class="mt-2 text-xs text-[var(--text-muted)]">
+                                        Blocked:
+                                        {row.blockedByReason
+                                            .map(
+                                                (entry) =>
+                                                    `${entry.count} ${BLOCK_REASON_LABEL[entry.reason]}`,
+                                            )
+                                            .join(' · ')}
+                                    </p>
+                                {/if}
                             </td>
                         </tr>
                     {/if}

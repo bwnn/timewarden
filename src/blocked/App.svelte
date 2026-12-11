@@ -14,10 +14,7 @@ const store = new AppStore({ tick: true });
 const query = parseBlockedQuery(window.location.search);
 
 const view = $derived(blockedView(store.config, store.evaluation, query.ruleId));
-const status = $derived(view.ruleId ? (store.evaluation.rules[view.ruleId] ?? null) : null);
-const stats = $derived(
-    ruleDayStats(store.days, store.evaluation.today, status?.usedTodaySeconds ?? null, view.ruleId),
-);
+const stats = $derived(ruleDayStats(store.days, store.evaluation, store.runtime, view.ruleId));
 
 const until = $derived(view.until === null ? null : untilLabel(view.until, store.now));
 const countdown = $derived.by(() => {
@@ -95,13 +92,14 @@ onDestroy(() => store.destroy());
             {#if view.kind !== 'unknown'}
                 <div class="mt-6">
                     <Card>
-                        <dl class="grid grid-cols-3 gap-4 text-center">
+                        <dl class="grid grid-cols-2 gap-4 text-center sm:grid-cols-4">
                             <Stat
                                 label="Used"
                                 value={formatDuration(stats.usedSeconds, 'long')}
                                 size="md"
                             />
                             <Stat label="Visits" value={String(stats.visits)} size="md" />
+                            <Stat label="Blocked" value={String(stats.blocked)} size="md" />
                             <Stat label="Sessions" value={String(stats.sessions)} size="md" />
                         </dl>
                     </Card>

@@ -75,8 +75,8 @@ const KINDS: readonly { value: ThresholdKind; label: string }[] = [
         <ul
             class="divide-y divide-[var(--border)] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]"
         >
-            {#each thresholds as threshold, index (threshold.id)}
-                {@const errorId = `threshold-${threshold.id}-error`}
+            {#each thresholds as threshold, index (index)}
+                {@const errorId = `threshold-${index}-error`}
                 <li class="flex flex-wrap items-center gap-3 px-3 py-2.5">
                     <Toggle
                         hideLabel

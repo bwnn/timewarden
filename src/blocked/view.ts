@@ -5,7 +5,8 @@
  */
 
 import type { Evaluation } from '$core/evaluate';
-import type { BlockReason, Config, Day } from '$core/model';
+import type { BlockReason, Config, Day, Runtime, Session } from '$core/model';
+import { closeOpen, runs, sessionSeconds } from '$core/sessions';
 import { AVAILABLE_COPY, type BlockCopy, blockCopy, GENERIC_BLOCK_COPY } from '../ui/block';
 
 export interface BlockedQuery {
@@ -87,21 +88,44 @@ export function blockedView(
 
 export interface RuleDayStats {
     usedSeconds: number;
+    /** Successful navigations into the rule. */
     visits: number;
+    /** Navigations redirected to the blocked page by this rule. */
+    blocked: number;
     sessions: number;
 }
 
 export function ruleDayStats(
     days: readonly Day[],
-    today: string,
-    usedTodaySeconds: number | null,
+    evaluation: Evaluation,
+    runtime: Runtime,
     ruleId: string | null,
 ): RuleDayStats {
-    const ruleDay = ruleId ? (days.find((day) => day.date === today)?.rules[ruleId] ?? null) : null;
+    if (ruleId === null) return { usedSeconds: 0, visits: 0, blocked: 0, sessions: 0 };
 
+    const todayDay = days.find((day) => day.date === evaluation.today) ?? null;
+
+    let visitCount = 0;
+    let blocked = 0;
+    for (const visit of todayDay?.visits ?? []) {
+        if (visit.blocked?.ruleId === ruleId) blocked += 1;
+        else if (!visit.blocked && visit.ruleIds.includes(ruleId)) visitCount += 1;
+    }
+
+    const sessions: Session[] = (todayDay?.sessions ?? []).filter(
+        (session) => session.ruleId === ruleId,
+    );
+    for (const open of runtime.open) {
+        if (open.ruleId !== ruleId) continue;
+        const closed = closeOpen(open, evaluation.now);
+        if (closed) sessions.push(closed);
+    }
+
+    const status = evaluation.rules[ruleId];
     return {
-        usedSeconds: usedTodaySeconds ?? ruleDay?.seconds ?? 0,
-        visits: ruleDay?.visits ?? 0,
-        sessions: ruleDay?.sessions ?? 0,
+        usedSeconds: status ? status.usedTodaySeconds : sessionSeconds(sessions),
+        visits: visitCount,
+        blocked,
+        sessions: runs(sessions).length,
     };
 }

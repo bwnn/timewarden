@@ -1,20 +1,41 @@
 /**
- * Dashboard aggregation: pure functions over the config, the stored days and
- * the evaluation for the selected range.
+ * Dashboard aggregation: pure functions over the config, the stored days, the
+ * live runtime and the evaluation for the selected range.
  *
- * Today's in-flight seconds live in the evaluation, not in storage, so every
- * number that covers today folds `usedTodaySeconds` in exactly once. The
- * functions stay free of Svelte and browser APIs so they are unit-testable in
- * Node; the dashboard components only render their output.
+ * Time comes from the sessions: a rule's seconds are its sessions, a session
+ * in the stats is a run of contiguous stretches, and per-site totals group the
+ * stretches by the pattern that matched. Today's in-flight time lives in
+ * `runtime.open`, so it is folded in as one more range ending at `now` — not
+ * added on top of stored time. Totals across rules use `unionSeconds` so a URL
+ * matching two rules is not counted twice.
+ *
+ * The functions stay free of Svelte and browser APIs so they are unit-testable
+ * in Node; the dashboard components only render their output.
  */
 
 import type { Evaluation } from '$core/evaluate';
 import { formatDate, formatDuration } from '$core/format';
-import type { Config, Day } from '$core/model';
-import { addDays } from '$core/periods';
+import type { BlockReason, Config, Day, RuleDay, Runtime, Session, Visit } from '$core/model';
+import { addDays, dayStartMs } from '$core/periods';
+import {
+    closeOpen,
+    type Range,
+    runs,
+    type SessionRun,
+    splitByHour,
+    unionSeconds,
+} from '$core/sessions';
 
 export const DASHBOARD_RANGES = [7, 14, 30] as const;
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number];
+
+/** Fixed order for the blocked-by-reason breakdown. */
+const BLOCK_REASON_ORDER: readonly BlockReason[] = [
+    'dailyLimit',
+    'weeklyLimit',
+    'blockedHours',
+    'focus',
+];
 
 /** The last `days` local dates, oldest first, ending at `today`. */
 export function rangeDates(today: string, days: number): string[] {
@@ -25,40 +46,111 @@ export function rangeDates(today: string, days: number): string[] {
     return dates;
 }
 
-interface RangePoint {
+/** One day in the range, with today's in-flight stretches already folded in. */
+interface DayEntry {
     date: string;
-    /** ruleId -> seconds, with today's in-flight time folded in. */
+    /** ruleId -> seconds. */
     seconds: Map<string, number>;
+    /** ruleId -> site -> seconds. */
+    bySite: Map<string, Map<string, number>>;
+    /** ruleId -> closed stretches (in-flight ones closed at `now` for today). */
+    sessions: Map<string, Session[]>;
+    /** Every stretch that day, for the union total across rules. */
+    ranges: Range[];
+    ruleDays: RuleDay[];
+    /** Successful and blocked navigations that day. */
+    visits: Visit[];
+    /** Seconds covered by all rules on this day, overlaps counted once. */
+    totalSeconds: number;
 }
 
 interface RangeWindow {
     dates: string[];
-    points: RangePoint[];
+    entries: DayEntry[];
     ruleIds: string[];
+    /** ruleId -> seconds over the range. */
     totals: Map<string, number>;
+    /** Seconds covered by all rules in the range, overlaps counted once. */
+    totalSeconds: number;
+}
+
+function addSession(entry: DayEntry, session: Session): void {
+    const seconds = (session.end - session.start) / 1_000;
+    if (seconds <= 0) return;
+
+    entry.seconds.set(session.ruleId, (entry.seconds.get(session.ruleId) ?? 0) + seconds);
+
+    let sites = entry.bySite.get(session.ruleId);
+    if (!sites) {
+        sites = new Map();
+        entry.bySite.set(session.ruleId, sites);
+    }
+    sites.set(session.site, (sites.get(session.site) ?? 0) + seconds);
+
+    let sessions = entry.sessions.get(session.ruleId);
+    if (!sessions) {
+        sessions = [];
+        entry.sessions.set(session.ruleId, sessions);
+    }
+    sessions.push(session);
+    entry.ranges.push({ start: session.start, end: session.end });
+}
+
+/** Every open stretch, clamped to today and closed at `now`. */
+function inFlightSessions(config: Config, runtime: Runtime, evaluation: Evaluation): Session[] {
+    const todayStart = dayStartMs(evaluation.today, config.settings.resetTime);
+    const sessions: Session[] = [];
+    for (const open of runtime.open) {
+        const start = Math.max(open.start, todayStart);
+        const session = closeOpen({ ...open, start }, evaluation.now);
+        if (session) sessions.push(session);
+    }
+    return sessions;
 }
 
 /**
  * One shared view of the selected range: every date in order, every rule id
- * seen in config or data, and today's seconds taken from the evaluation so
- * in-flight time is counted once and not on top of stored time.
+ * seen in config or data, the per-rule totals and the union total.
  */
 function buildRangeWindow(
     config: Config,
     days: readonly Day[],
+    runtime: Runtime,
     evaluation: Evaluation,
     rangeDays: number,
 ): RangeWindow {
     const dates = rangeDates(evaluation.today, rangeDays);
     const daysByDate = new Map(days.map((day) => [day.date, day]));
+    const inFlight = inFlightSessions(config, runtime, evaluation);
 
     const configured = config.rules.map((rule) => rule.id);
     const configuredSet = new Set(configured);
     const extra = new Set<string>();
-    for (const date of dates) {
+
+    const entries: DayEntry[] = dates.map((date) => {
         const day = daysByDate.get(date);
-        for (const id of Object.keys(day?.rules ?? {})) extra.add(id);
-    }
+        const entry: DayEntry = {
+            date,
+            seconds: new Map(),
+            bySite: new Map(),
+            sessions: new Map(),
+            ranges: [],
+            ruleDays: day?.rules ?? [],
+            visits: day?.visits ?? [],
+            totalSeconds: 0,
+        };
+
+        for (const session of day?.sessions ?? []) addSession(entry, session);
+        if (date === evaluation.today) {
+            for (const session of inFlight) addSession(entry, session);
+        }
+        entry.totalSeconds = unionSeconds(entry.ranges);
+
+        for (const id of entry.seconds.keys()) extra.add(id);
+        for (const ruleDay of entry.ruleDays) extra.add(ruleDay.ruleId);
+        return entry;
+    });
+
     for (const id of Object.keys(evaluation.rules)) extra.add(id);
 
     const ruleIds = [...configured];
@@ -67,20 +159,16 @@ function buildRangeWindow(
     }
 
     const totals = new Map<string, number>();
-    const points: RangePoint[] = dates.map((date) => {
-        const day = daysByDate.get(date);
-        const seconds = new Map<string, number>();
-        for (const id of ruleIds) {
-            const stored = day?.rules[id]?.seconds ?? 0;
-            const status = date === evaluation.today ? evaluation.rules[id] : undefined;
-            const value = status ? status.usedTodaySeconds : stored;
-            seconds.set(id, value);
-            totals.set(id, (totals.get(id) ?? 0) + value);
+    for (const entry of entries) {
+        for (const [id, seconds] of entry.seconds) {
+            totals.set(id, (totals.get(id) ?? 0) + seconds);
         }
-        return { date, seconds };
-    });
+    }
 
-    return { dates, points, ruleIds, totals };
+    const allRanges: Range[] = [];
+    for (const entry of entries) allRanges.push(...entry.ranges);
+
+    return { dates, entries, ruleIds, totals, totalSeconds: unionSeconds(allRanges) };
 }
 
 function ruleFor(config: Config, id: string) {
@@ -111,8 +199,12 @@ export interface RuleRow {
     averageSeconds: number;
     sessions: number;
     longestSessionSeconds: number;
+    /** Successful navigations into the rule over the range. */
     visits: number;
-    blocks: number;
+    /** Navigations redirected to the blocked page by the rule. */
+    blocked: number;
+    /** Blocked attempts by reason, fixed reason order. */
+    blockedByReason: Array<{ reason: BlockReason; count: number }>;
     /** Includes in-flight time. */
     todaySeconds: number;
     /** Snapshot budget for enabled rules, else null (no meter). */
@@ -125,31 +217,56 @@ export interface RuleRow {
 export function buildRuleRows(
     config: Config,
     days: readonly Day[],
+    runtime: Runtime,
     evaluation: Evaluation,
     rangeDays: number,
 ): RuleRow[] {
-    const window = buildRangeWindow(config, days, evaluation, rangeDays);
-    const daysByDate = new Map(days.map((day) => [day.date, day]));
-    const todayPoint = window.points[window.points.length - 1];
+    const window = buildRangeWindow(config, days, runtime, evaluation, rangeDays);
+    const todayEntry = window.entries.find((entry) => entry.date === evaluation.today);
 
     return window.ruleIds.map((id) => {
         const rule = ruleFor(config, id);
-        const bySiteTotals = new Map<string, number>();
-        let sessions = 0;
-        let longestSessionSeconds = 0;
-        let visits = 0;
-        let blocks = 0;
+        const status = evaluation.rules[id];
 
-        for (const date of window.dates) {
-            const ruleDay = daysByDate.get(date)?.rules[id];
-            if (!ruleDay) continue;
-            sessions += ruleDay.sessions;
-            longestSessionSeconds = Math.max(longestSessionSeconds, ruleDay.longestSessionSeconds);
-            visits += ruleDay.visits;
-            blocks += ruleDay.blocks;
-            for (const [site, seconds] of Object.entries(ruleDay.bySite)) {
-                bySiteTotals.set(site, (bySiteTotals.get(site) ?? 0) + seconds);
+        const ruleSessions: Session[] = [];
+        const bySiteTotals = new Map<string, number>();
+        let successfulVisits = 0;
+        let blocked = 0;
+        const blockedCounts = new Map<BlockReason, number>();
+
+        for (const entry of window.entries) {
+            const sessions = entry.sessions.get(id);
+            if (sessions) ruleSessions.push(...sessions);
+
+            const sites = entry.bySite.get(id);
+            if (sites) {
+                for (const [site, seconds] of sites) {
+                    bySiteTotals.set(site, (bySiteTotals.get(site) ?? 0) + seconds);
+                }
             }
+
+            for (const visit of entry.visits) {
+                if (visit.blocked) {
+                    if (visit.blocked.ruleId !== id) continue;
+                    blocked += 1;
+                    blockedCounts.set(
+                        visit.blocked.reason,
+                        (blockedCounts.get(visit.blocked.reason) ?? 0) + 1,
+                    );
+                } else if (visit.ruleIds.includes(id)) {
+                    successfulVisits += 1;
+                }
+            }
+        }
+
+        const blockedByReason = BLOCK_REASON_ORDER.filter((reason) =>
+            blockedCounts.has(reason),
+        ).map((reason) => ({ reason, count: blockedCounts.get(reason) ?? 0 }));
+
+        const ruleRuns: SessionRun[] = runs(ruleSessions);
+        let longestSessionSeconds = 0;
+        for (const run of ruleRuns) {
+            longestSessionSeconds = Math.max(longestSessionSeconds, (run.end - run.start) / 1_000);
         }
 
         const siteSum = [...bySiteTotals.values()].reduce((sum, value) => sum + value, 0);
@@ -162,7 +279,6 @@ export function buildRuleRows(
             .sort((a, b) => b.seconds - a.seconds || a.site.localeCompare(b.site));
 
         const totalSeconds = window.totals.get(id) ?? 0;
-        const status = evaluation.rules[id];
 
         return {
             id,
@@ -172,12 +288,15 @@ export function buildRuleRows(
             enabled: rule?.enabled ?? false,
             totalSeconds,
             averageSeconds: rangeDays > 0 ? totalSeconds / rangeDays : 0,
-            sessions,
+            sessions: ruleRuns.length,
             longestSessionSeconds,
-            visits,
-            blocks,
-            todaySeconds: todayPoint?.seconds.get(id) ?? 0,
-            todayBudgetSeconds: status ? status.todayBudgetSeconds : null,
+            visits: successfulVisits,
+            blocked,
+            blockedByReason,
+            todaySeconds: todayEntry?.seconds.get(id) ?? 0,
+            todayBudgetSeconds: rule?.enabled
+                ? (status?.todayBudgetSeconds ?? rule.dailyLimitSeconds)
+                : null,
             bySite,
         };
     });
@@ -211,41 +330,45 @@ export interface DashboardSummary {
     totalSeconds: number;
     /** Total divided by the days in range, zero days included. */
     averageSeconds: number;
-    /** Days where every rule with activity stayed within its snapshot limit. */
+    /** Days where every rule stayed within its snapshot limit and no budget block landed. */
     daysWithinBudget: number;
     rangeDays: number;
-    /** Sum of RuleDay.blocks over the range. */
+    /** Blocked attempts with a daily or weekly limit reason. */
     budgetBlocks: number;
 }
 
 export function buildSummary(
     config: Config,
     days: readonly Day[],
+    runtime: Runtime,
     evaluation: Evaluation,
     rangeDays: number,
 ): DashboardSummary {
-    const window = buildRangeWindow(config, days, evaluation, rangeDays);
-    const daysByDate = new Map(days.map((day) => [day.date, day]));
+    const window = buildRangeWindow(config, days, runtime, evaluation, rangeDays);
 
-    let totalSeconds = 0;
     let budgetBlocks = 0;
     let daysWithinBudget = 0;
 
-    for (const point of window.points) {
+    for (const entry of window.entries) {
         let withinBudget = true;
-        for (const [id, used] of point.seconds) {
-            totalSeconds += used;
-            const limits = daysByDate.get(point.date)?.rules[id]?.limits;
-            if (used > 0 && limits && used > limits.dailySeconds) withinBudget = false;
+        for (const ruleDay of entry.ruleDays) {
+            const used = entry.seconds.get(ruleDay.ruleId) ?? 0;
+            // Allow one second of rounding: "under the limit" stops just below it.
+            if (!(used < ruleDay.dailyLimitSeconds - 1)) withinBudget = false;
         }
-        const ruleDays = daysByDate.get(point.date)?.rules ?? {};
-        for (const ruleDay of Object.values(ruleDays)) budgetBlocks += ruleDay.blocks;
+        for (const visit of entry.visits) {
+            const reason = visit.blocked?.reason;
+            if (reason === 'dailyLimit' || reason === 'weeklyLimit') {
+                withinBudget = false;
+                budgetBlocks += 1;
+            }
+        }
         if (withinBudget) daysWithinBudget += 1;
     }
 
     return {
-        totalSeconds,
-        averageSeconds: rangeDays > 0 ? totalSeconds / rangeDays : 0,
+        totalSeconds: window.totalSeconds,
+        averageSeconds: rangeDays > 0 ? window.totalSeconds / rangeDays : 0,
         daysWithinBudget,
         rangeDays,
         budgetBlocks,
@@ -273,6 +396,7 @@ export interface ChartBar {
     date: string;
     /** "Mon, Jan 5" for tooltips and the table. */
     label: string;
+    /** Seconds covered by every rule that day, overlaps counted once. */
     totalSeconds: number;
     /** One entry per series, in legend order; zeros included. */
     segments: ChartSegment[];
@@ -299,10 +423,11 @@ const TOP_SERIES = 4;
 export function buildDailyChart(
     config: Config,
     days: readonly Day[],
+    runtime: Runtime,
     evaluation: Evaluation,
     rangeDays: number,
 ): DailyChartData {
-    const window = buildRangeWindow(config, days, evaluation, rangeDays);
+    const window = buildRangeWindow(config, days, runtime, evaluation, rangeDays);
 
     const ranked = [...window.totals.entries()]
         .filter(([, total]) => total > 0)
@@ -332,23 +457,23 @@ export function buildDailyChart(
     }
 
     let maxSeconds = 0;
-    const bars: ChartBar[] = window.points.map((point) => {
-        const segments: ChartSegment[] = series.map((entry) => {
+    const bars: ChartBar[] = window.entries.map((entry) => {
+        const segments: ChartSegment[] = series.map((chartSeries) => {
             const seconds =
-                entry.id === OTHER_ID
-                    ? remainder.reduce((sum, [id]) => sum + (point.seconds.get(id) ?? 0), 0)
-                    : (point.seconds.get(entry.id) ?? 0);
+                chartSeries.id === OTHER_ID
+                    ? remainder.reduce((sum, [id]) => sum + (entry.seconds.get(id) ?? 0), 0)
+                    : (entry.seconds.get(chartSeries.id) ?? 0);
             return {
-                id: entry.id,
-                label: entry.label,
-                tone: entry.tone,
+                id: chartSeries.id,
+                label: chartSeries.label,
+                tone: chartSeries.tone,
                 seconds,
             };
         });
 
-        const total = segments.reduce((sum, segment) => sum + segment.seconds, 0);
+        const total = entry.totalSeconds;
         maxSeconds = Math.max(maxSeconds, total);
-        const label = formatDate(point.date);
+        const label = formatDate(entry.date);
         const parts = segments
             .filter((segment) => segment.seconds > 0)
             .map((segment) => `${segment.label} ${formatDuration(segment.seconds, 'long')}`);
@@ -358,7 +483,7 @@ export function buildDailyChart(
                 : 'no activity';
 
         return {
-            date: point.date,
+            date: entry.date,
             label,
             totalSeconds: total,
             segments,
@@ -439,46 +564,79 @@ export function hourLabel(hour: number): string {
     return `${normal - 12} PM`;
 }
 
+function sessionsFor(window: RangeWindow, ruleId: string | null): Session[] {
+    const sessions: Session[] = [];
+    for (const entry of window.entries) {
+        if (ruleId === null) {
+            for (const ruleSessions of entry.sessions.values()) sessions.push(...ruleSessions);
+        } else {
+            const ruleSessions = entry.sessions.get(ruleId);
+            if (ruleSessions) sessions.push(...ruleSessions);
+        }
+    }
+    return sessions;
+}
+
+/** Add a stretch to the 24 per-hour range buckets it covers. */
+function addRangeToHours(hourRanges: Range[][], session: Session): void {
+    let cursor = session.start;
+    while (cursor < session.end) {
+        const date = new Date(cursor);
+        const nextHour = new Date(
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate(),
+            date.getHours() + 1,
+        ).getTime();
+        const end = Math.min(session.end, nextHour);
+        (hourRanges[date.getHours()] as Range[]).push({ start: cursor, end });
+        cursor = end;
+    }
+}
+
 /**
- * Sum the per-hour buckets over the range. Today's in-flight seconds are not
- * in `secondsByHour` yet, so they are added to the current hour to keep the
- * row consistent with the range total.
+ * Sum the sessions over the range into hour-of-day buckets. Today's in-flight
+ * stretches count from their start to `now`; a total across all rules is a
+ * union, so overlapping rules are not counted twice. Session starts are run
+ * starts, not stretches.
  */
 export function buildHourOfDay(
+    config: Config,
     days: readonly Day[],
+    runtime: Runtime,
     evaluation: Evaluation,
     rangeDays: number,
     metric: HourMetric,
     ruleId: string | null,
 ): HourOfDayData {
-    const dates = new Set(rangeDates(evaluation.today, rangeDays));
+    const window = buildRangeWindow(config, days, runtime, evaluation, rangeDays);
+    const sessions = sessionsFor(window, ruleId);
     const seconds = new Array<number>(24).fill(0);
-    const sessions = new Array<number>(24).fill(0);
 
-    for (const day of days) {
-        if (!dates.has(day.date)) continue;
-        for (const [id, ruleDay] of Object.entries(day.rules)) {
-            if (ruleId !== null && id !== ruleId) continue;
-            for (let hour = 0; hour < 24; hour += 1) {
-                seconds[hour] += ruleDay.secondsByHour[hour] ?? 0;
-                sessions[hour] += ruleDay.sessionsByHour[hour] ?? 0;
+    if (ruleId === null) {
+        const hourRanges: Range[][] = Array.from({ length: 24 }, () => []);
+        for (const session of sessions) addRangeToHours(hourRanges, session);
+        for (let hour = 0; hour < 24; hour += 1) {
+            seconds[hour] = unionSeconds(hourRanges[hour] ?? []);
+        }
+    } else {
+        for (const session of sessions) {
+            for (const [hour, value] of splitByHour(session.start, session.end)) {
+                seconds[hour] = (seconds[hour] ?? 0) + value;
             }
         }
     }
 
-    const todayDay = days.find((day) => day.date === evaluation.today);
-    const currentHour = new Date(evaluation.now).getHours();
-    for (const [id, status] of Object.entries(evaluation.rules)) {
-        if (ruleId !== null && id !== ruleId) continue;
-        const stored = todayDay?.rules[id]?.seconds ?? 0;
-        const inFlight = Math.max(0, status.usedTodaySeconds - stored);
-        seconds[currentHour] += inFlight;
+    const sessionStarts = new Array<number>(24).fill(0);
+    for (const run of runs(sessions)) {
+        const hour = new Date(run.start).getHours();
+        sessionStarts[hour] = (sessionStarts[hour] ?? 0) + 1;
     }
 
     let maxValue = 0;
     let totalValue = 0;
     const cells: HourCell[] = seconds.map((value, hour) => {
-        const sessionCount = sessions[hour];
+        const sessionCount = sessionStarts[hour] ?? 0;
         const shown = metric === 'time' ? value : sessionCount;
         maxValue = Math.max(maxValue, shown);
         totalValue += shown;

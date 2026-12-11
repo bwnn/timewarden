@@ -25,8 +25,12 @@ let range = $state<DashboardRange>(7);
 
 const rangeOptions = DASHBOARD_RANGES.map((days) => ({ value: days, label: `${days} days` }));
 
-const summary = $derived(buildSummary(store.config, store.days, store.evaluation, range));
-const rows = $derived(buildRuleRows(store.config, store.days, store.evaluation, range));
+const summary = $derived(
+    buildSummary(store.config, store.days, store.runtime, store.evaluation, range),
+);
+const rows = $derived(
+    buildRuleRows(store.config, store.days, store.runtime, store.evaluation, range),
+);
 const exemption = $derived(buildExemption(store.days, store.evaluation, range));
 const ruleOptions = $derived(
     rows.map((row) => ({
@@ -76,6 +80,7 @@ onDestroy(() => store.destroy());
             <DailyChart
                 config={store.config}
                 days={store.days}
+                runtime={store.runtime}
                 evaluation={store.evaluation}
                 rangeDays={range}
             />
@@ -85,7 +90,9 @@ onDestroy(() => store.destroy());
             <div class="grid items-stretch gap-6 lg:grid-cols-3">
                 <div class="lg:col-span-2">
                     <HourOfDay
+                        config={store.config}
                         days={store.days}
+                        runtime={store.runtime}
                         evaluation={store.evaluation}
                         rangeDays={range}
                         {ruleOptions}

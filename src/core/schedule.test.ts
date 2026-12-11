@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { at } from '../test/factories';
-import type { BlockSchedule, Weekday } from './model';
+import type { BlockedHours, Weekday } from './model';
 import { isInBlockWindow, nextScheduleBoundary } from './schedule';
 
-function schedule(days: Weekday[], start: string, end: string): BlockSchedule {
-    return { id: `${days.join('')}-${start}-${end}`, days, start, end };
+function schedule(days: Weekday[], start: string, end: string): BlockedHours {
+    return { days, start, end };
 }
 
 function endsAtOf(state: ReturnType<typeof isInBlockWindow>): Date | null {
@@ -134,11 +134,11 @@ describe('isInBlockWindow', () => {
     });
 
     it('ignores invalid windows', () => {
-        const invalid: BlockSchedule[] = [
-            { id: 'no-days', days: [], start: '09:00', end: '17:00' },
-            { id: 'zero-length', days: [1], start: '09:00', end: '09:00' },
-            { id: 'bad-start', days: [1], start: 'nope', end: '17:00' },
-            { id: 'bad-end', days: [1], start: '09:00', end: '25:00' },
+        const invalid: BlockedHours[] = [
+            { days: [], start: '09:00', end: '17:00' },
+            { days: [1], start: '09:00', end: '09:00' },
+            { days: [1], start: 'nope', end: '17:00' },
+            { days: [1], start: '09:00', end: '25:00' },
         ];
 
         expect(isInBlockWindow(invalid, new Date(at(2026, 1, 5, 10, 0)))).toEqual({
@@ -152,7 +152,7 @@ describe('nextScheduleBoundary', () => {
         expect(nextScheduleBoundary([], new Date(at(2026, 1, 5, 10, 0)))).toBeNull();
         expect(
             nextScheduleBoundary(
-                [{ id: 'x', days: [], start: '09:00', end: '17:00' }],
+                [{ days: [], start: '09:00', end: '17:00' }],
                 new Date(at(2026, 1, 5, 10, 0)),
             ),
         ).toBeNull();
