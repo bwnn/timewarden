@@ -1,7 +1,11 @@
 <script lang="ts">
 import { formatDuration } from '$core/format';
 import type { Rule } from '$core/model';
+import Badge from '../../ui/components/Badge.svelte';
 import Button from '../../ui/components/Button.svelte';
+import Icon from '../../ui/components/Icon.svelte';
+import Meter from '../../ui/components/Meter.svelte';
+import Tag from '../../ui/components/Tag.svelte';
 import { limitSummary, schedulesLabel } from '../draft';
 
 interface Props {
@@ -18,32 +22,76 @@ interface Props {
 
 let { rule, usedSeconds, budgetSeconds, editing, error, onedit, ontoggle, ondelete }: Props =
     $props();
+
+const overBudget = $derived(budgetSeconds !== null && usedSeconds >= budgetSeconds);
 </script>
 
 <div
-    class="rounded-lg border border-[var(--border)] px-3 py-2.5 {rule.enabled ? '' : 'opacity-70'}"
+    class="rounded-lg border bg-[var(--surface)] p-4 {editing
+        ? 'border-[var(--primary)] ring-2 ring-[var(--primary-soft)]'
+        : 'border-[var(--border)]'}"
 >
-    <div class="flex flex-wrap items-start justify-between gap-2">
-        <div class="min-w-0">
-            <p class="flex flex-wrap items-center gap-2 text-sm font-medium text-[var(--text)]">
-                <span class="truncate">{rule.name}</span>
+    <div class="flex items-start justify-between gap-4">
+        <div class="min-w-0 flex-1">
+            <p class="flex flex-wrap items-center gap-2">
+                <span
+                    class="truncate text-sm font-semibold {rule.enabled
+                        ? 'text-[var(--text)]'
+                        : 'text-[var(--text-muted)]'}"
+                    >{rule.name}</span
+                >
                 {#if !rule.enabled}
-                    <span
-                        class="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--text-muted)]"
-                    >
-                        Disabled
-                    </span>
+                    <Badge>Disabled</Badge>
                 {/if}
             </p>
-            <p class="truncate font-mono text-[11px] text-[var(--text-muted)]">
-                {rule.patterns.join(', ')}
-            </p>
+
+            <div class="mt-2 flex flex-wrap gap-1">
+                {#each rule.patterns as pattern, index (index)}
+                    <Tag title={pattern}>{pattern}</Tag>
+                {/each}
+            </div>
+
+            <dl
+                class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[var(--text-muted)]"
+            >
+                <div class="flex items-center gap-1.5">
+                    <Icon name="clock" size={14} />
+                    <dt class="sr-only">Limits</dt>
+                    <dd>{limitSummary(rule)}</dd>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <Icon name="calendar" size={14} />
+                    <dt class="sr-only">Blocked hours</dt>
+                    <dd>{schedulesLabel(rule.schedules)}</dd>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <dt class="sr-only">Today</dt>
+                    <dd class="flex items-center gap-2">
+                        {#if budgetSeconds !== null}
+                            <span class="w-20 shrink-0">
+                                <Meter
+                                    value={usedSeconds}
+                                    max={budgetSeconds}
+                                    label="Today's usage for {rule.name}"
+                                    tone={overBudget ? 'danger' : 'primary'}
+                                />
+                            </span>
+                        {/if}
+                        <span class="tabular-nums text-[var(--text)]">
+                            {formatDuration(usedSeconds, 'short')}{#if budgetSeconds !== null}
+                                / {formatDuration(budgetSeconds, 'short')}
+                            {/if}
+                        </span>
+                    </dd>
+                </div>
+            </dl>
         </div>
 
-        <div class="flex shrink-0 gap-1">
+        <div class="flex shrink-0 items-center gap-1">
             <Button
                 variant="ghost"
                 size="sm"
+                icon="pencil"
                 label={editing ? `Close the editor for ${rule.name}` : `Edit ${rule.name}`}
                 onclick={onedit}
             >
@@ -52,37 +100,23 @@ let { rule, usedSeconds, budgetSeconds, editing, error, onedit, ontoggle, ondele
             <Button
                 variant="ghost"
                 size="sm"
+                iconOnly
+                icon="power"
                 label={rule.enabled ? `Disable ${rule.name}` : `Enable ${rule.name}`}
                 onclick={ontoggle}
-            >
-                {rule.enabled ? 'Disable' : 'Enable'}
-            </Button>
-            <Button variant="ghost" size="sm" label="Delete {rule.name}" onclick={ondelete}>
-                Delete
-            </Button>
+            />
+            <Button
+                variant="danger-ghost"
+                size="sm"
+                iconOnly
+                icon="trash"
+                label="Delete {rule.name}"
+                onclick={ondelete}
+            />
         </div>
     </div>
 
-    <dl class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
-        <div class="flex gap-1">
-            <dt class="text-[var(--text-muted)]">Limits</dt>
-            <dd class="text-[var(--text)]">{limitSummary(rule)}</dd>
-        </div>
-        <div class="flex gap-1">
-            <dt class="text-[var(--text-muted)]">Blocked hours</dt>
-            <dd class="text-[var(--text)]">{schedulesLabel(rule.schedules)}</dd>
-        </div>
-        <div class="flex gap-1">
-            <dt class="text-[var(--text-muted)]">Today</dt>
-            <dd class="tabular-nums text-[var(--text)]">
-                {formatDuration(usedSeconds, 'short')}{#if budgetSeconds !== null}
-                    / {formatDuration(budgetSeconds, 'short')}
-                {/if}
-            </dd>
-        </div>
-    </dl>
-
     {#if error}
-        <p class="mt-1 text-[11px] text-[var(--danger)]" role="alert">{error}</p>
+        <p class="mt-2 text-xs text-[var(--danger)]" role="alert">{error}</p>
     {/if}
 </div>
