@@ -107,6 +107,5 @@ function rowError(index: number): string | undefined {
         >
             Add pattern
         </Button>
-        <p class="text-xs text-[var(--text-muted)]">Up to {max} patterns.</p>
     </div>
 </div>

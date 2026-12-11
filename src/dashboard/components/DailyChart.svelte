@@ -70,7 +70,6 @@ const geometry = $derived.by(() =>
 
 const activeBar = $derived(active !== null ? (chart.bars[active] ?? null) : null);
 const totalSeconds = $derived(chart.bars.reduce((sum, bar) => sum + bar.totalSeconds, 0));
-const summary = $derived(`${formatDuration(totalSeconds, 'long')} over ${rangeDays} days`);
 const tooltipLeft = $derived(
     active === null || width <= 0
         ? 50
@@ -81,7 +80,7 @@ const overlayStyle = $derived(
 );
 </script>
 
-<Card title="Daily tracked time" description={summary} flush={showTable}>
+<Card title="Daily tracked time" flush={showTable}>
     {#snippet actions()}
         <SegmentedControl
             options={VIEW_OPTIONS}

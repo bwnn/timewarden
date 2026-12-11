@@ -5,7 +5,6 @@ import Card from '../../ui/components/Card.svelte';
 import Icon from '../../ui/components/Icon.svelte';
 import Meter from '../../ui/components/Meter.svelte';
 import SegmentedControl from '../../ui/components/SegmentedControl.svelte';
-import Tag from '../../ui/components/Tag.svelte';
 import { type RuleRow, type RuleSort, sortRuleRows } from '../aggregate';
 import RuleIdCell from './RuleIdCell.svelte';
 import SiteBreakdown from './SiteBreakdown.svelte';
@@ -105,13 +104,6 @@ function toggleSites(id: string): void {
                                             <Badge tone="neutral">Disabled</Badge>
                                         {/if}
                                     </div>
-                                    {#if row.patterns.length > 0}
-                                        <ul class="mt-1.5 flex flex-wrap gap-1">
-                                            {#each row.patterns as pattern (pattern)}
-                                                <li><Tag>{pattern}</Tag></li>
-                                            {/each}
-                                        </ul>
-                                    {/if}
                                 </div>
                             </div>
                         </td>

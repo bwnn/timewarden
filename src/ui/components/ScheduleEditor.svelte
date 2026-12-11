@@ -148,6 +148,5 @@ function toggleDay(index: number, day: Weekday, checked: boolean): void {
         >
             Add blocked hours
         </Button>
-        <p class="text-xs text-[var(--text-muted)]">Up to {max} windows.</p>
     </div>
 </div>

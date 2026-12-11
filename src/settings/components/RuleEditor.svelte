@@ -196,11 +196,7 @@ function save(): void {
                 class="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4"
             >
                 <div class="py-4 first:pt-0 last:pb-0">
-                    <SettingRow
-                        label="Daily"
-                        description="Warnings before today’s limit runs out."
-                        labelFor={false}
-                    >
+                    <SettingRow label="Daily" labelFor={false}>
                         {#snippet children({ labelId })}
                             <SegmentedControl
                                 options={NOTIFICATION_MODES}
@@ -225,11 +221,7 @@ function save(): void {
                 </div>
                 {#if draft.weeklyEnabled}
                     <div class="py-4 first:pt-0 last:pb-0">
-                        <SettingRow
-                            label="Weekly"
-                            description="Warnings before this week’s limit runs out."
-                            labelFor={false}
-                        >
+                        <SettingRow label="Weekly" labelFor={false}>
                             {#snippet children({ labelId })}
                                 <SegmentedControl
                                     options={NOTIFICATION_MODES}

@@ -25,7 +25,7 @@ interface Props {
 
 let { focus, now }: Props = $props();
 
-let customMinutes = $state(25);
+let customMinutes = $state<number | undefined>(undefined);
 let busy = $state(false);
 let errorMessage = $state<string | null>(null);
 let holdSeconds = $state<number | null>(null);
@@ -114,6 +114,10 @@ async function cancelHold(): Promise<void> {
 }
 
 function startCustom(): void {
+    if (typeof customMinutes !== 'number' || !Number.isFinite(customMinutes)) {
+        errorMessage = `Enter ${MIN_FOCUS_MINUTES}–${MAX_FOCUS_MINUTES} minutes.`;
+        return;
+    }
     void start(customMinutes);
 }
 
@@ -193,10 +197,8 @@ onDestroy(clearHold);
             </div>
         </div>
     {:else}
-        <p class="text-xs text-[var(--text-muted)]">Blocks every rule until the session ends.</p>
-
-        <fieldset class="mt-3">
-            <legend class="mb-1.5 text-[13px] font-medium text-[var(--text)]">Quick start</legend>
+        <fieldset>
+            <legend class="sr-only">Start focus mode; it blocks every rule until it ends</legend>
             <div class="grid grid-cols-2 gap-2">
                 <Button
                     variant="secondary"
@@ -220,17 +222,14 @@ onDestroy(clearHold);
         </fieldset>
 
         <form
-            class="mt-4"
+            class="mt-2"
             onsubmit={(event) => {
                 event.preventDefault();
                 startCustom();
             }}
         >
-            <label
-                for="focus-custom-minutes"
-                class="mb-1.5 block text-[13px] font-medium text-[var(--text)]"
-            >
-                Custom length
+            <label for="focus-custom-minutes" class="sr-only">
+                Custom focus length in minutes, {MIN_FOCUS_MINUTES} to {MAX_FOCUS_MINUTES}
             </label>
             <div class="flex items-center gap-2">
                 <Input
@@ -241,15 +240,12 @@ onDestroy(clearHold);
                     max={MAX_FOCUS_MINUTES}
                     step={1}
                     bind:value={customMinutes}
+                    placeholder="Custom"
                     disabled={busy}
-                    describedBy="focus-custom-hint"
                     class="min-w-0 flex-1"
                 />
                 <Button type="submit" disabled={busy}>Start</Button>
             </div>
-            <p id="focus-custom-hint" class="mt-1.5 text-xs text-[var(--text-muted)]">
-                Between {MIN_FOCUS_MINUTES} and {MAX_FOCUS_MINUTES} minutes.
-            </p>
         </form>
     {/if}
 

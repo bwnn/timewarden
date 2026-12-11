@@ -52,7 +52,7 @@ onDestroy(() => store.destroy());
 
 <main class="min-h-screen bg-[var(--bg)] text-[var(--text)]">
     <div class="mx-auto max-w-6xl space-y-6 px-6 py-8">
-        <PageHeader title="Dashboard" description="History for every rule over the selected range.">
+        <PageHeader title="Dashboard">
             {#snippet actions()}
                 <SegmentedControl
                     size="md"

@@ -198,7 +198,7 @@ function closeConfirm(): void {
 
 <main class="min-h-screen bg-[var(--bg)] text-[var(--text)]">
     <div class="mx-auto max-w-5xl px-6 py-8 pb-32">
-        <PageHeader title="Settings" description="Rules, limits, notifications and backups." />
+        <PageHeader title="Settings" />
 
         <div class="mt-8 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-10">
             <nav
@@ -224,12 +224,7 @@ function closeConfirm(): void {
                 <Status loading={store.loading} error={store.error} onretry={reload}>
                     {#if draft}
                         <div class="space-y-6">
-                            <Card
-                                id="rules"
-                                icon="list"
-                                title="Rules"
-                                description="Each rule tracks one or more sites against a shared daily budget."
-                            >
+                            <Card id="rules" title="Rules">
                                 {#snippet actions()}
                                     <Button size="sm" icon="plus" onclick={addRule}
                                         >Add rule</Button

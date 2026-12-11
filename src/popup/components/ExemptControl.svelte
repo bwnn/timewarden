@@ -4,7 +4,6 @@ import Badge from '../../ui/components/Badge.svelte';
 import Button from '../../ui/components/Button.svelte';
 import { send } from '../../ui/messages';
 import { EXEMPT_REFUSAL_TEXT, type ExemptionView } from '../view';
-import PopupSection from './PopupSection.svelte';
 
 interface Props {
     tabId: number | null;
@@ -46,10 +45,7 @@ async function endExemption(): Promise<void> {
 </script>
 
 {#if ruleId}
-    <PopupSection
-        title="Exempt this page"
-        meta="{formatDuration(allowanceLeftSeconds, 'short')} left today"
-    >
+    <section class="border-b border-[var(--border)] px-4 py-4" aria-label="Exempt this page">
         {#if view.kind === 'active'}
             <div class="flex min-h-8 items-center justify-between gap-3">
                 <div class="flex items-center gap-2" role="status">
@@ -83,18 +79,20 @@ async function endExemption(): Promise<void> {
         {:else}
             <Button
                 variant="secondary"
-                size="sm"
                 block
                 icon="hourglass"
                 disabled={busy}
                 onclick={startExemption}
             >
                 Exempt this page
+                <span class="text-xs font-normal tabular-nums text-[var(--text-muted)]">
+                    ({formatDuration(allowanceLeftSeconds, 'short')} left today)
+                </span>
             </Button>
         {/if}
 
         {#if refusal}
             <p class="mt-2 text-xs text-[var(--danger)]" role="alert">{refusal}</p>
         {/if}
-    </PopupSection>
+    </section>
 {/if}

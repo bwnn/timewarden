@@ -20,12 +20,9 @@ const usage = $derived(buildExemption(days, evaluation, rangeDays));
 <Card title="Exempt time" class="h-full">
     <dl>
         <Stat
-            label="In range"
+            label="Last {rangeDays} days"
             value={formatDuration(usage.rangeSeconds, 'long')}
-            hint="{formatDuration(
-                usage.todaySeconds,
-                'long',
-            )} today · charged to the exemption allowance"
+            hint="{formatDuration(usage.todaySeconds, 'long')} today"
         />
     </dl>
 </Card>

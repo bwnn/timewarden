@@ -59,11 +59,13 @@ const overBudget = $derived(budgetSeconds !== null && usedSeconds >= budgetSecon
                     <dt class="sr-only">Limits</dt>
                     <dd>{limitSummary(rule)}</dd>
                 </div>
-                <div class="flex items-center gap-1.5">
-                    <Icon name="calendar" size={14} />
-                    <dt class="sr-only">Blocked hours</dt>
-                    <dd>{schedulesLabel(rule.schedules)}</dd>
-                </div>
+                {#if rule.schedules.length > 0}
+                    <div class="flex items-center gap-1.5">
+                        <Icon name="calendar" size={14} />
+                        <dt class="sr-only">Blocked hours</dt>
+                        <dd>{schedulesLabel(rule.schedules)}</dd>
+                    </div>
+                {/if}
                 <div class="flex items-center gap-1.5">
                     <dt class="sr-only">Today</dt>
                     <dd class="flex items-center gap-2">

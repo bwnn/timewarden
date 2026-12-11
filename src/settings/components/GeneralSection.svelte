@@ -33,12 +33,7 @@ const WEEKDAYS: readonly { value: Weekday; label: string }[] = WEEKDAY_NAMES.map
 );
 </script>
 
-<Card
-    id="general"
-    icon="sliders"
-    title="General"
-    description="When days and weeks start, and how blocking and exemptions behave."
->
+<Card id="general" title="General">
     <div class="divide-y divide-[var(--border)]">
         <SettingRow
             label="Daily reset time"

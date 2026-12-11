@@ -19,7 +19,6 @@ const weeklyPath = 'settings.notifications.weekly';
 
 <Card
     id="notifications"
-    icon="bell"
     title="Default notifications"
     description="Thresholds every rule uses unless it sets its own."
 >
@@ -33,8 +32,7 @@ const weeklyPath = 'settings.notifications.weekly';
         <div class="border-t border-[var(--border)] pt-6">
             <h3 class="text-sm font-semibold">Daily thresholds</h3>
             <p class="mt-1 text-xs text-[var(--text-muted)]">
-                Fire while a rule is in use, once per day each, when the remaining time drops to the
-                configured amount (or the used share reaches the percentage).
+                Each fires once a day while a rule is in use.
             </p>
             <div class="mt-3">
                 <ThresholdListEditor
@@ -48,8 +46,7 @@ const weeklyPath = 'settings.notifications.weekly';
         <div class="border-t border-[var(--border)] pt-6">
             <h3 class="text-sm font-semibold">Weekly thresholds</h3>
             <p class="mt-1 text-xs text-[var(--text-muted)]">
-                Weekly thresholds only apply to rules with a weekly limit; rules without one ignore
-                them.
+                Each fires once a week, for rules with a weekly limit.
             </p>
             <div class="mt-3">
                 <ThresholdListEditor

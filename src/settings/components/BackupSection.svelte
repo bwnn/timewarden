@@ -154,12 +154,7 @@ function formatExportedAt(value: string): string {
 }
 </script>
 
-<Card
-    id="backup"
-    icon="archive"
-    title="Backup"
-    description="Export your rules and settings to a file, or restore them from one."
->
+<Card id="backup" title="Backup">
     <div class="divide-y divide-[var(--border)]">
         <SettingRow
             label="Export"

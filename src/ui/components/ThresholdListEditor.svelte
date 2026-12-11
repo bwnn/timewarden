@@ -167,8 +167,5 @@ const KINDS: readonly { value: ThresholdKind; label: string }[] = [
         >
             Add threshold
         </Button>
-        <p class="text-xs text-[var(--text-muted)]">
-            Up to {max} thresholds, each firing at most once per day or week.
-        </p>
     </div>
 </div>
