@@ -270,6 +270,26 @@ describe('budget blocks and grace', () => {
         await navigate(fresh.id as number, 'https://example.com/');
         expect(browser.tabMap.get(fresh.id as number)?.url).toBe('https://example.com/');
     });
+
+    it('re-arms the tick alarm when it fires before the change it was set for', async () => {
+        const rule = makeRule({
+            schedules: [{ id: 's', days: [1], start: '09:00', end: '10:00' }],
+        });
+        clock = at(2026, 1, 5, 8, 59);
+        await boot({
+            config: makeConfig([rule]),
+            tabs: [{ url: 'https://example.com/', active: true }],
+        });
+        const boundary = at(2026, 1, 5, 9, 0);
+        expect(browser.alarmMap.get('tick')?.scheduledTime).toBe(boundary);
+
+        // Firefox drops a one-shot alarm once it fires, sometimes a few ms early.
+        browser.alarmMap.delete('tick');
+        clock = boundary - 5;
+        await expectEngine().alarm('tick');
+
+        expect(browser.alarmMap.get('tick')?.scheduledTime).toBe(boundary);
+    });
 });
 
 describe('focus', () => {
@@ -292,7 +312,8 @@ describe('focus', () => {
         advance(5 * 60);
         await expectEngine().message({ type: 'focus.extend' });
         runtime = storedRuntime();
-        expect(runtime.focus?.endsAt).toBe(MONDAY + 30 * 60_000);
+        // Extend adds 25 minutes on top of the current end.
+        expect(runtime.focus?.endsAt).toBe(MONDAY + 40 * 60_000);
 
         await expectEngine().message({ type: 'focus.end' });
         expect(storedRuntime().focus).toBeNull();

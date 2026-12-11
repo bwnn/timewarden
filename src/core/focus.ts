@@ -53,6 +53,22 @@ export function extendFocus(
     return { startedAt: nowMs, endsAt: nowMs + clamped };
 }
 
+/**
+ * The popup's "Extend": add `minutes` to the running session's end, capped at
+ * `MAX_FOCUS_MINUTES` from now and never shortening it. With no running
+ * session it starts one.
+ */
+export function extendFocusBy(
+    current: Focus | null | undefined,
+    minutes: number,
+    nowMs: number,
+): Focus {
+    if (!isFocusActive(current, nowMs)) return extendFocus(null, minutes, nowMs);
+    const cap = nowMs + MAX_FOCUS_MINUTES * 60_000;
+    const extended = Math.min(cap, current.endsAt + clampFocusMinutes(minutes) * 60_000);
+    return { startedAt: current.startedAt, endsAt: Math.max(current.endsAt, extended) };
+}
+
 /** Milliseconds left in a focus session (0 when it is not active). */
 export function remainingFocusMs(focus: Focus | null | undefined, nowMs: number): number {
     if (!isFocusActive(focus, nowMs)) return 0;

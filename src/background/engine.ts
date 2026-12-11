@@ -17,7 +17,7 @@
 import { parseBackup } from '../core/backup';
 import { DEFAULT_CONFIG } from '../core/defaults';
 import { type Evaluation, evaluate, isUrlBlocked } from '../core/evaluate';
-import { extendFocus, FOCUS_EXTEND_MINUTES } from '../core/focus';
+import { extendFocus, extendFocusBy, FOCUS_EXTEND_MINUTES } from '../core/focus';
 import {
     type Command,
     type CommandResponse,
@@ -208,6 +208,9 @@ export class Engine {
         return this.enqueue(async () => {
             await this.init();
             const now = this.now();
+            // A fired tick alarm is gone. It can fire a few ms early, so the
+            // next change may be the same instant; forget it to re-arm.
+            if (name === TICK_ALARM) this.tickAt = null;
             if (name === FLUSH_ALARM) {
                 await this.rolloverIfNeeded(now);
                 this.flushAll(now);
@@ -872,7 +875,7 @@ export class Engine {
                 await this.reconcile(now);
                 return { ok: true };
             case 'focus.extend':
-                this.runtime.focus = extendFocus(this.runtime.focus, FOCUS_EXTEND_MINUTES, now);
+                this.runtime.focus = extendFocusBy(this.runtime.focus, FOCUS_EXTEND_MINUTES, now);
                 this.runtimeDirty = true;
                 await this.reconcile(now);
                 return { ok: true };
