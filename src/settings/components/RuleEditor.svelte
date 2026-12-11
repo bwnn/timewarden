@@ -73,7 +73,7 @@ function save(): void {
         <section>
             <h4 class="text-sm font-semibold text-[var(--text)]">Name</h4>
             <div class="mt-3">
-                <Field label="Name" error={errorAt(errors, 'name')}>
+                <Field label="Name" hideLabel error={errorAt(errors, 'name')}>
                     {#snippet children({ id, describedBy, invalid })}
                         <Input
                             {id}

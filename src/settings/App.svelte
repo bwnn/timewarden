@@ -200,7 +200,10 @@ function closeConfirm(): void {
         <PageHeader title="Settings" description="Rules, limits, notifications and backups." />
 
         <div class="mt-8 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-10">
-            <nav aria-label="Settings sections" class="sticky top-8 -mx-3 hidden self-start lg:block">
+            <nav
+                aria-label="Settings sections"
+                class="sticky top-8 -mx-3 hidden self-start lg:block"
+            >
                 <ul class="space-y-0.5">
                     {#each SECTIONS as section (section.href)}
                         <li>

@@ -79,7 +79,7 @@ const overBudget = $derived(budgetSeconds !== null && usedSeconds >= budgetSecon
                         {/if}
                         <span class="tabular-nums text-[var(--text)]">
                             {formatDuration(usedSeconds, 'short')}{#if budgetSeconds !== null}
-                                / {formatDuration(budgetSeconds, 'short')}
+                                {' '}/ {formatDuration(budgetSeconds, 'short')}
                             {/if}
                         </span>
                     </dd>
