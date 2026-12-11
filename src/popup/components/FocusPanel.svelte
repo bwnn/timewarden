@@ -178,7 +178,8 @@ onDestroy(clearHold);
             </div>
         </div>
     {:else}
-        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Start focus mode">
+        <fieldset class="flex flex-wrap gap-1.5">
+            <legend class="sr-only">Start focus mode</legend>
             <Button
                 size="sm"
                 disabled={busy}
@@ -195,7 +196,7 @@ onDestroy(clearHold);
             >
                 50m
             </Button>
-        </div>
+        </fieldset>
 
         <form
             class="mt-2 flex items-end gap-2"

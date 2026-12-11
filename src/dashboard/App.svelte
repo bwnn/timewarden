@@ -38,7 +38,8 @@ onDestroy(() => store.destroy());
                 </p>
             </div>
 
-            <div class="flex gap-1" role="group" aria-label="Date range">
+            <fieldset class="flex gap-1">
+                <legend class="sr-only">Date range</legend>
                 {#each DASHBOARD_RANGES as days (days)}
                     <Button
                         variant={range === days ? 'primary' : 'secondary'}
@@ -52,7 +53,7 @@ onDestroy(() => store.destroy());
                         {days} days
                     </Button>
                 {/each}
-            </div>
+            </fieldset>
         </header>
 
         <div class="mt-6">

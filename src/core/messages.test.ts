@@ -24,7 +24,7 @@ describe('parseCommand', () => {
     it('rejects unknown or malformed messages', () => {
         expect(parseCommand(null)).toBeNull();
         expect(parseCommand('focus.end')).toBeNull();
-        expect(parseCommand({ type: 'GET_STATUS' })).toBeNull();
+        expect(parseCommand({ type: 'unknown.command' })).toBeNull();
         expect(parseCommand({ type: 'exempt.start' })).toBeNull();
         expect(parseCommand({ type: 'exempt.start', tabId: -1 })).toBeNull();
         expect(parseCommand({ type: 'exempt.start', tabId: 1.5 })).toBeNull();
