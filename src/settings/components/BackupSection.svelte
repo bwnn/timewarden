@@ -8,10 +8,15 @@ import {
     summarizeBackup,
 } from '$core/backup';
 import type { Config, Day } from '$core/model';
+import Alert from '../../ui/components/Alert.svelte';
 import Button from '../../ui/components/Button.svelte';
 import Card from '../../ui/components/Card.svelte';
+import Checkbox from '../../ui/components/Checkbox.svelte';
 import Dialog from '../../ui/components/Dialog.svelte';
-import Field from '../../ui/components/Field.svelte';
+import Icon from '../../ui/components/Icon.svelte';
+import SettingRow from '../../ui/components/SettingRow.svelte';
+import Stat from '../../ui/components/Stat.svelte';
+import Tag from '../../ui/components/Tag.svelte';
 import Toggle from '../../ui/components/Toggle.svelte';
 import { send } from '../../ui/messages';
 
@@ -149,96 +154,114 @@ function formatExportedAt(value: string): string {
 }
 </script>
 
-<Card title="Backup">
-    <div class="space-y-5">
-        <div class="space-y-2">
-            <h3 class="text-xs font-semibold text-[var(--text)]">Export</h3>
-            <label class="flex cursor-pointer items-start gap-2">
-                <input
-                    type="checkbox"
-                    class="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--primary)]"
-                    aria-describedby="export-history-hint"
-                    bind:checked={includeHistory}
-                >
-                <span class="min-w-0">
-                    <span class="block text-sm text-[var(--text)]">Include usage history</span>
-                    <span
-                        id="export-history-hint"
-                        class="block text-[11px] text-[var(--text-muted)]"
+<Card
+    id="backup"
+    icon="archive"
+    title="Backup"
+    description="Export your rules and settings to a file, or restore them from one."
+>
+    <div class="divide-y divide-[var(--border)]">
+        <SettingRow
+            label="Export"
+            description="Downloads a JSON file with your saved rules and settings."
+            controlWidth="lg"
+        >
+            {#snippet children()}
+                <div>
+                    <Checkbox
+                        label="Include usage history"
+                        hint="Without it the file holds only rules and settings."
+                        bind:checked={includeHistory}
+                    />
+                    <Button
+                        class="mt-3"
+                        variant="secondary"
+                        size="sm"
+                        icon="download"
+                        onclick={exportBackup}
                     >
-                        Without it the file holds only rules and settings.
-                    </span>
-                </span>
-            </label>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <p class="text-[11px] text-[var(--text-muted)]">
-                    Downloads a JSON file with your saved rules and settings.
-                </p>
-                <Button variant="secondary" size="sm" onclick={exportBackup}>
-                    Export backup
-                </Button>
-            </div>
-        </div>
+                        Export backup
+                    </Button>
+                </div>
+            {/snippet}
+        </SettingRow>
 
-        <div class="space-y-2 border-t border-[var(--border)] pt-4">
-            <h3 class="text-xs font-semibold text-[var(--text)]">Import</h3>
-            <Field
-                label="Backup file"
-                hint="Choose a TimeWarden backup (.json). Nothing changes until you confirm."
-            >
-                {#snippet children({ id, describedBy })}
+        <SettingRow
+            label="Import"
+            description="Choose a TimeWarden backup (.json). Nothing changes until you confirm."
+            controlWidth="lg"
+        >
+            {#snippet children({ id, describedBy })}
+                <div class="flex items-center gap-3">
                     <input
                         {id}
                         type="file"
                         accept=".json,application/json"
                         aria-describedby={describedBy}
                         onchange={chooseFile}
-                        class="block w-full text-sm text-[var(--text)] file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-[var(--surface-muted)] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-[var(--text)]"
+                        class="peer sr-only"
                     >
-                {/snippet}
-            </Field>
-
-            {#if summary && backup}
-                <fieldset class="rounded-lg border border-[var(--border)] p-3">
-                    <legend class="px-1 text-[11px] text-[var(--text-muted)]">
-                        Backup preview{fileName ? ` — ${fileName}` : ''}
-                    </legend>
-                    <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-sm">
-                        <dt class="text-[var(--text-muted)]">Rules</dt>
-                        <dd class="text-[var(--text)]">{summary.ruleCount}</dd>
-                        <dt class="text-[var(--text-muted)]">History</dt>
-                        <dd class="text-[var(--text)]">
-                            {summary.dayCount} day{summary.dayCount === 1 ? '' : 's'}
-                        </dd>
-                        <dt class="text-[var(--text-muted)]">Exported</dt>
-                        <dd class="text-[var(--text)]">{formatExportedAt(summary.exportedAt)}</dd>
-                    </dl>
-
-                    <div class="mt-3">
-                        <Toggle
-                            label="Also replace usage history"
-                            hint="Replaces every stored day; current rules are always replaced."
-                            disabled={summary.dayCount === 0}
-                            bind:checked={replaceHistory}
-                        />
-                    </div>
-
-                    <div class="mt-3 flex justify-end">
-                        <Button variant="danger" size="sm" disabled={busy} onclick={confirmImport}>
-                            Restore backup
-                        </Button>
-                    </div>
-                </fieldset>
-            {/if}
-
-            {#if error}
-                <p class="text-sm text-[var(--danger)]" role="alert">{error}</p>
-            {/if}
-            {#if message}
-                <p class="text-sm text-[var(--success)]" role="status">{message}</p>
-            {/if}
-        </div>
+                    <label
+                        for={id}
+                        class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--primary)] hover:bg-[var(--surface-muted)]"
+                    >
+                        <Icon name="upload" size={14} />
+                        Choose file…
+                    </label>
+                    <span class="min-w-0 truncate text-xs text-[var(--text-muted)]">
+                        {fileName || 'No file chosen'}
+                    </span>
+                </div>
+            {/snippet}
+        </SettingRow>
     </div>
+
+    {#if summary && backup}
+        <div class="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-4">
+            <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-sm font-semibold">Backup preview</h3>
+                {#if fileName}
+                    <Tag title={fileName}>{fileName}</Tag>
+                {/if}
+            </div>
+
+            <dl class="mt-3 grid grid-cols-3 gap-4">
+                <Stat size="md" label="Rules" value={String(summary.ruleCount)} />
+                <Stat
+                    size="md"
+                    label="History"
+                    value={`${summary.dayCount} day${summary.dayCount === 1 ? '' : 's'}`}
+                />
+                <Stat size="md" label="Exported" value={formatExportedAt(summary.exportedAt)} />
+            </dl>
+
+            <div class="mt-4">
+                <Toggle
+                    label="Also replace usage history"
+                    hint="Replaces every stored day; current rules are always replaced."
+                    disabled={summary.dayCount === 0}
+                    bind:checked={replaceHistory}
+                />
+            </div>
+
+            <div class="mt-4 flex justify-end">
+                <Button variant="danger" size="sm" disabled={busy} onclick={confirmImport}>
+                    Restore backup
+                </Button>
+            </div>
+        </div>
+    {/if}
+
+    {#if error}
+        <div class="mt-4">
+            <Alert tone="danger">{error}</Alert>
+        </div>
+    {/if}
+    {#if message}
+        <div class="mt-4">
+            <Alert tone="success">{message}</Alert>
+        </div>
+    {/if}
 </Card>
 
 <Dialog

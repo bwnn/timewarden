@@ -8,6 +8,8 @@ import { type FieldError, validateConfig } from '$core/validate';
 import Button from '../ui/components/Button.svelte';
 import Card from '../ui/components/Card.svelte';
 import Dialog from '../ui/components/Dialog.svelte';
+import Icon from '../ui/components/Icon.svelte';
+import PageHeader from '../ui/components/PageHeader.svelte';
 import Status from '../ui/components/Status.svelte';
 import { AppStore } from '../ui/store.svelte';
 import BackupSection from './components/BackupSection.svelte';
@@ -51,6 +53,13 @@ const confirmMessage = $derived.by(() => {
     }
     return `Disable “${pendingRule.name}”? It stops counting and blocking.${activity}`;
 });
+
+const SECTIONS = [
+    { href: '#rules', label: 'Rules', icon: 'list' },
+    { href: '#general', label: 'General', icon: 'sliders' },
+    { href: '#notifications', label: 'Notifications', icon: 'bell' },
+    { href: '#backup', label: 'Backup', icon: 'archive' },
+] as const;
 
 onMount(() => {
     void store.load().then(() => resetDraft());
@@ -186,120 +195,164 @@ function closeConfirm(): void {
 }
 </script>
 
-<main class="min-h-screen bg-[var(--surface)] text-[var(--text)]">
-    <div class="mx-auto max-w-3xl px-4 py-8 pb-28">
-        <header>
-            <h1 class="text-xl font-semibold">TimeWarden settings</h1>
-            <p class="mt-1 text-sm text-[var(--text-muted)]">
-                Rules, limits, blocked hours, notifications and backups.
-            </p>
-        </header>
+<main class="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <div class="mx-auto max-w-5xl px-6 py-8 pb-32">
+        <PageHeader title="Settings" description="Rules, limits, notifications and backups." />
 
-        <div class="mt-6">
-            <Status loading={store.loading} error={store.error} onretry={reload}>
-                {#if draft}
-                    <div class="space-y-6">
-                        <GeneralSection bind:settings={draft.settings} {errors} />
-                        <NotificationsSection bind:settings={draft.settings} {errors} />
+        <div class="mt-8 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-10">
+            <nav aria-label="Settings sections" class="sticky top-8 -mx-3 hidden self-start lg:block">
+                <ul class="space-y-0.5">
+                    {#each SECTIONS as section (section.href)}
+                        <li>
+                            <a
+                                href={section.href}
+                                class="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm font-medium text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+                            >
+                                <Icon name={section.icon} size={16} />
+                                {section.label}
+                            </a>
+                        </li>
+                    {/each}
+                </ul>
+            </nav>
 
-                        <Card title="Rules">
-                            {#snippet actions()}
-                                <Button size="sm" onclick={addRule}>Add rule</Button>
-                            {/snippet}
+            <div class="min-w-0">
+                <Status loading={store.loading} error={store.error} onretry={reload}>
+                    {#if draft}
+                        <div class="space-y-6">
+                            <Card
+                                id="rules"
+                                icon="list"
+                                title="Rules"
+                                description="Each rule tracks one or more sites against a shared daily budget."
+                            >
+                                {#snippet actions()}
+                                    <Button size="sm" icon="plus" onclick={addRule}
+                                        >Add rule</Button
+                                    >
+                                {/snippet}
 
-                            {#if draft.rules.length === 0}
-                                <p class="py-2 text-sm text-[var(--text-muted)]">
-                                    No rules yet. Add one to start tracking a site.
-                                </p>
-                            {:else}
-                                <ul class="space-y-3">
-                                    {#each draft.rules as rule, index (rule.id)}
-                                        <li>
-                                            <RuleCard
-                                                {rule}
-                                                usedSeconds={usedToday(rule.id)}
-                                                budgetSeconds={store.evaluation.rules[rule.id]
-                                                    ?.todayBudgetSeconds ?? null}
-                                                editing={editing?.index === index}
-                                                error={editing?.index === index
-                                                    ? undefined
-                                                    : firstErrorUnder(errors, `rules.${index}`)}
-                                                onedit={() =>
-                                                    editing?.index === index
-                                                        ? closeEditor()
-                                                        : startEditing(index)}
-                                                ontoggle={() => requestToggle(index)}
-                                                ondelete={() => requestDelete(index)}
-                                            />
+                                {#if draft.rules.length === 0}
+                                    <p
+                                        class="rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-8 text-center text-sm text-[var(--text-muted)]"
+                                    >
+                                        No rules yet. Add one to start tracking a site.
+                                    </p>
+                                {:else}
+                                    <ul class="space-y-3">
+                                        {#each draft.rules as rule, index (rule.id)}
+                                            <li>
+                                                <RuleCard
+                                                    {rule}
+                                                    usedSeconds={usedToday(rule.id)}
+                                                    budgetSeconds={store.evaluation.rules[rule.id]
+                                                        ?.todayBudgetSeconds ?? null}
+                                                    editing={editing?.index === index}
+                                                    error={editing?.index === index
+                                                        ? undefined
+                                                        : firstErrorUnder(errors, `rules.${index}`)}
+                                                    onedit={() =>
+                                                        editing?.index === index
+                                                            ? closeEditor()
+                                                            : startEditing(index)}
+                                                    ontoggle={() => requestToggle(index)}
+                                                    ondelete={() => requestDelete(index)}
+                                                />
 
-                                            {#if editing?.index === index}
-                                                {#key editing.token}
-                                                    <div class="mt-2">
-                                                        <RuleEditor
-                                                            {rule}
-                                                            defaults={draft.settings.notifications}
-                                                            otherRules={draft.rules.filter(
-                                                                (_, current) => current !== index,
-                                                            )}
-                                                            onsave={applyRule}
-                                                            oncancel={closeEditor}
-                                                        />
-                                                    </div>
-                                                {/key}
-                                            {/if}
-                                        </li>
-                                    {/each}
-                                </ul>
-                            {/if}
-                        </Card>
+                                                {#if editing?.index === index}
+                                                    {#key editing.token}
+                                                        <div class="mt-2">
+                                                            <RuleEditor
+                                                                {rule}
+                                                                defaults={draft.settings
+                                                                    .notifications}
+                                                                otherRules={draft.rules.filter(
+                                                                    (_, current) =>
+                                                                        current !== index,
+                                                                )}
+                                                                onsave={applyRule}
+                                                                oncancel={closeEditor}
+                                                            />
+                                                        </div>
+                                                    {/key}
+                                                {/if}
+                                            </li>
+                                        {/each}
+                                    </ul>
+                                {/if}
+                            </Card>
 
-                        <BackupSection
-                            config={store.config}
-                            days={store.days}
-                            onimported={reload}
-                        />
-                    </div>
-                {/if}
-            </Status>
+                            <GeneralSection bind:settings={draft.settings} {errors} />
+                            <NotificationsSection bind:settings={draft.settings} {errors} />
+                            <BackupSection
+                                config={store.config}
+                                days={store.days}
+                                onimported={reload}
+                            />
+                        </div>
+                    {/if}
+                </Status>
+            </div>
         </div>
     </div>
 
     {#if draft}
         <div
-            class="sticky bottom-0 z-10 border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3"
+            class="sticky bottom-0 z-10 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur"
         >
-            <div class="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
-                <div class="min-w-0 space-y-0.5">
-                    {#if errors.length > 0}
-                        <p class="text-xs text-[var(--danger)]" role="alert">
-                            {errors.length} problem{errors.length === 1 ? '' : 's'} to fix before
-                            saving.
-                        </p>
-                    {:else if saveError}
-                        <p class="text-xs text-[var(--danger)]" role="alert">
-                            Could not save: {saveError}
-                        </p>
-                    {:else if editing !== null}
-                        <p class="text-xs text-[var(--text-muted)]">
-                            Apply or cancel the rule editor before saving.
-                        </p>
-                    {:else if dirty}
-                        <p class="text-xs text-[var(--text-muted)]">Unsaved changes.</p>
-                    {:else}
-                        <p class="text-xs text-[var(--text-muted)]">All changes saved.</p>
-                    {/if}
-                </div>
+            <div
+                class="mx-auto max-w-5xl px-6 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-10"
+            >
+                <div class="hidden lg:block"></div>
 
-                <div class="flex gap-2">
-                    <Button variant="secondary" disabled={!dirty || saving} onclick={resetDraft}>
-                        Revert
-                    </Button>
-                    <Button
-                        disabled={!dirty || saving || editing !== null}
-                        onclick={() => void save()}
-                    >
-                        {saving ? 'Saving…' : 'Save changes'}
-                    </Button>
+                <div class="flex h-16 items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        {#if errors.length > 0}
+                            <p class="text-sm text-[var(--danger)]" role="alert">
+                                {errors.length} problem{errors.length === 1 ? '' : 's'} to fix
+                                before saving.
+                            </p>
+                        {:else if saveError}
+                            <p class="text-sm text-[var(--danger)]" role="alert">
+                                Could not save: {saveError}
+                            </p>
+                        {:else if editing !== null}
+                            <p class="text-sm text-[var(--text-muted)]">
+                                Apply or cancel the rule editor before saving.
+                            </p>
+                        {:else if dirty}
+                            <p class="flex items-center gap-2 text-sm text-[var(--text-muted)]">
+                                <span
+                                    class="h-2 w-2 shrink-0 rounded-full bg-[var(--warning)]"
+                                    aria-hidden="true"
+                                ></span>
+                                Unsaved changes.
+                            </p>
+                        {:else}
+                            <p class="flex items-center gap-2 text-sm text-[var(--text-muted)]">
+                                <Icon name="check" size={16} class="text-[var(--success)]" />
+                                All changes saved.
+                            </p>
+                        {/if}
+                    </div>
+
+                    <div class="flex shrink-0 gap-2">
+                        <Button
+                            variant="secondary"
+                            size="md"
+                            disabled={!dirty || saving}
+                            onclick={resetDraft}
+                        >
+                            Revert
+                        </Button>
+                        <Button
+                            size="md"
+                            disabled={!dirty || saving || editing !== null}
+                            onclick={() => void save()}
+                        >
+                            {saving ? 'Saving…' : 'Save changes'}
+                        </Button>
+                    </div>
                 </div>
             </div>
         </div>
