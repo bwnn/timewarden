@@ -17,7 +17,7 @@ let { days, evaluation, rangeDays }: Props = $props();
 const usage = $derived(buildExemption(days, evaluation, rangeDays));
 </script>
 
-<Card title="Exempt time" icon="hourglass" class="h-full">
+<Card title="Exempt time" class="h-full">
     <dl>
         <Stat
             label="In range"

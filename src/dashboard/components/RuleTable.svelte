@@ -38,7 +38,7 @@ function toggleSites(id: string): void {
     {/snippet}
 
     <div class="overflow-x-auto">
-        <table class="w-full min-w-[860px] text-left text-sm">
+        <table class="w-full min-w-[860px] text-left text-sm [&_th]:whitespace-nowrap">
             <caption class="sr-only">
                 Rule usage for the last {rangeDays} days
             </caption>
@@ -71,10 +71,10 @@ function toggleSites(id: string): void {
                 {#each sorted as row (row.id)}
                     <tr class="border-t border-[var(--border)] hover:bg-[var(--surface-muted)]">
                         <td class="py-2.5 pl-5 pr-3">
-                            <div class="flex items-center gap-2">
+                            <div class="flex items-start gap-2">
                                 <button
                                     type="button"
-                                    class="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+                                    class="-my-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
                                     aria-expanded={expanded[row.id] ?? false}
                                     aria-controls="sites-{row.id}"
                                     aria-label={expanded[row.id]
@@ -118,18 +118,24 @@ function toggleSites(id: string): void {
                         <td class="px-3 py-2.5">
                             <RuleIdCell id={row.id} />
                         </td>
-                        <td class="px-3 py-2.5 text-right tabular-nums">
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
                             {formatDuration(row.totalSeconds, 'short')}
                         </td>
-                        <td class="px-3 py-2.5 text-right tabular-nums">
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
                             {formatDuration(row.averageSeconds, 'short')}
                         </td>
-                        <td class="px-3 py-2.5 text-right tabular-nums">{row.sessions}</td>
-                        <td class="px-3 py-2.5 text-right tabular-nums">
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                            {row.sessions}
+                        </td>
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
                             {formatDuration(row.longestSessionSeconds, 'short')}
                         </td>
-                        <td class="px-3 py-2.5 text-right tabular-nums">{row.visits}</td>
-                        <td class="px-3 py-2.5 text-right tabular-nums">{row.blocks}</td>
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                            {row.visits}
+                        </td>
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                            {row.blocks}
+                        </td>
                         <td class="w-32 py-2.5 pl-3 pr-5">
                             {#if row.todayBudgetSeconds !== null}
                                 <Meter

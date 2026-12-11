@@ -3,6 +3,13 @@
 /* Dark mode via class strategy — toggled by src/ui/page.ts */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Tailwind's mono stack ends in "Courier New"; prefer the system's monospace. */
+@theme {
+    --font-mono:
+        ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono",
+        monospace;
+}
+
 /*
  * Design tokens.
  *

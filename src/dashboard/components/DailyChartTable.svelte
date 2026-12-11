@@ -32,7 +32,7 @@ let { series, bars, rangeDays }: Props = $props();
                         {bar.label}
                     </th>
                     {#each bar.segments as segment (segment.id)}
-                        <td class="px-3 py-2.5 text-right tabular-nums">
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
                             {formatDuration(segment.seconds, 'short')}
                         </td>
                     {/each}
