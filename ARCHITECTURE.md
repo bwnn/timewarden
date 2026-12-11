@@ -330,9 +330,18 @@ Pages:
   Disabling or deleting a rule that has activity today requires typing its name
   in the dialog. Backup: export with optional history, import with a parsed
   preview and confirmation via the `backup.import` command.
-- Dashboard — currently a minimal per-rule table (7/14/30 days: today, range
-  total, average per day, blocks, rule id with copy). The full dashboard lands
-  in the next PR.
+- Dashboard — the history view for the selected 7, 14 or 30-day range, on one
+  `AppStore({ tick: true })`. `src/dashboard/aggregate.ts` is pure and owns
+  every number: range dates, per-day per-rule seconds (today's in-flight time is
+  folded in once from the evaluation), the top-four + Other chart series, the
+  summary (range total, average per day over every day in range, days within
+  budget, budget blocks), rule rows including deleted rule ids with per-site
+  totals, hour-of-day sums, axis ticks and X-label thinning.
+  `src/dashboard/components/` renders the summary tiles, the hand-built SVG
+  stacked bar chart (focusable bars, hover and focus tooltip, table view), the
+  sortable and expandable rule table (rule id with copy), the hour-of-day
+  heatmap and the exemption tile. Live detail for the current page stays in the
+  popup.
 
 ## Tests
 

@@ -35,7 +35,7 @@ TimeWarden is a Manifest V3 Firefox extension (Firefox 140+) that works like iOS
 - **Destructive action confirmation** -- disabling or deleting a rule with activity today requires typing its name
 - **Revert changes** -- undo unsaved edits in settings with a single click
 - **Backup and restore** -- export rules and settings with or without usage history, import with a validated preview (format version 2)
-- **Dashboard** -- a minimal per-rule table today (7/14/30 days, rule id, usage, blocks); the full analytics dashboard is being rebuilt in the next PR
+- **Dashboard** -- history for the last 7, 14 or 30 days: total and per-day averages, days within budget, a stacked daily chart with a table view, a sortable per-rule table with rule ids and expandable per-site breakdowns, an hour-of-day heatmap and exempt time
 - **Dark mode** -- light, dark, or system-preference with class-based toggling
 - **Keyboard accessibility** -- focus-visible styles, ARIA roles, reduced-motion support
 
@@ -159,6 +159,41 @@ today's budget is capped by it and the popup says so.
 Limit changes take effect at the next reset. The first time a rule records
 activity on a day it snapshots the limits in force for that day, so editing a
 limit never changes the day in progress.
+
+### Dashboard
+
+The dashboard is the history view; live detail for the page you are on stays in
+the popup. It reads the same storage as every other page and includes today's
+in-flight time. A range selector switches between the last 7, 14 and 30 days.
+
+- **Summary** -- total tracked time, the average per day (over every day in the
+  range, including days without activity), days within budget ("6 of 7 days":
+  every rule that had activity stayed within the daily limit it snapshotted
+  that day) and the number of budget blocks in the range.
+- **Daily chart** -- one stacked bar per day, one segment per rule. The four
+  rules with the most time in the range get the first four chart colours and
+  everything else is summed as "Other". Round gridline steps give the Y axis,
+  X labels thin out for 30 days and a legend names each colour. Every
+  bar is keyboard focusable with a spoken summary and shows the same breakdown
+  in a tooltip on hover and focus. **Show as table** renders the same numbers as
+  an HTML table.
+- **Rules table** -- one row per configured rule, plus deleted rules that still
+  have history ("Deleted rule" with the old id). Columns cover the range total,
+  average per day, sessions, longest session, visits, budget blocks and a meter
+  for today's use against today's budget while the rule is enabled. The **id**
+  column shows the first eight characters of the rule id, keeps the full id in a
+  tooltip and copies it to the clipboard: rule ids are the key in `day:*`
+  storage, the backup file and the blocked-page URL, so this is the debugging
+  handle. Expand a row for the per-site totals and their share of the rule's
+  time; click **Total** or **Name** to sort.
+- **Time of day** -- a 24-column heatmap of the range, summed over all rules or
+  filtered to one rule, with a toggle between tracked time and session starts.
+  Every column has a screen-reader label.
+- **Exempt time** -- the time charged to the exemption allowance in the range
+  and today.
+
+The dashboard shows an empty state when no rules exist or the range has no
+activity.
 
 ### Backup
 
@@ -301,7 +336,10 @@ timewarden/
     ├── settings/              # Settings page + rule draft/summary helpers
     │   ├── draft.ts           # Rule editor draft, summaries, field-error lookup
     │   └── components/        # General, notifications, rules, backup sections
-    ├── dashboard/             # Minimal per-rule dashboard
+    ├── dashboard/             # History dashboard: charts, rule table, hours
+    │   ├── aggregate.ts       # Pure range aggregation for every panel
+    │   └── components/        # Summary tiles, daily chart, rule table,
+    │                          # hour-of-day heatmap, exemption tile
     ├── blocked/               # One blocked-page layout
     └── test/                  # fake browser + test factories
 ```
@@ -362,8 +400,6 @@ pnpm run bundle:firefox
 
 ## Known Limitations
 
-- **Dashboard in progress** -- only the per-rule range table exists today; the
-  full analytics dashboard is the next PR of this stack
 - **No migration** -- the storage layout and backup format were rebuilt. Data
   written by the previous version of TimeWarden is not carried over, and old
   backups are rejected; export a version 2 backup and import it instead
