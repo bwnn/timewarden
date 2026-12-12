@@ -55,7 +55,7 @@ function runLongLived(script, args) {
 async function main() {
     // `web-ext run` needs the extension directory to exist, so make sure the
     // very first build ran before anything watches or loads it.
-    const initialBuild = spawnPnpm('vite', ['build']);
+    const initialBuild = spawnPnpm('vite', ['build', '--mode', 'firefox']);
     const buildCode = await waitForExit(initialBuild);
     if (buildCode !== 0) {
         console.error('[dev:firefox] initial "vite build" failed; not starting Firefox.');
@@ -63,7 +63,7 @@ async function main() {
         return;
     }
 
-    runLongLived('vite', ['build', '--watch']);
+    runLongLived('vite', ['build', '--mode', 'firefox', '--watch']);
     runLongLived('web-ext', ['run', '--source-dir', 'dist/firefox']);
 }
 
