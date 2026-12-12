@@ -29,7 +29,7 @@ To load a build by hand, open `about:debugging#/runtime/this-firefox`, choose
 | `pnpm lint` | Lint and format-check with Biome |
 | `pnpm lint:ext` | Validate the built extension with `web-ext lint` |
 | `pnpm bundle:firefox` | Build an unsigned `.zip` for Firefox |
-| `pnpm release` | Open a release PR (see [Releasing](#releasing)) |
+| `pnpm release` | Prepare a release PR (see [Releasing](#releasing)) |
 
 `pnpm check` is the local gate and never modifies files; tests live next to the
 code as `src/**/*.test.ts`.
@@ -53,10 +53,13 @@ code as `src/**/*.test.ts`.
 pnpm release minor   # or patch, major
 ```
 
-Run it on an up-to-date `main`, with the [GitHub CLI](https://cli.github.com/)
-signed in. It bumps the version in `package.json` on a `release/vX.Y.Z` branch
-and opens a PR listing the changes since the last release. Merging the PR
-publishes it; closing the PR cancels it.
+Run it on an up-to-date `main`. It bumps the version in `package.json`, pushes a
+`release/vX.Y.Z` branch and prints a link that opens the PR, with the changes
+since the last release filled in. Merging the PR publishes it; closing the PR
+cancels it.
+
+Add `--pr` to open the PR from the terminal instead, which needs the
+[GitHub CLI](https://cli.github.com/).
 
 The rule behind it: on every push to `main`, the
 [release workflow](../.github/workflows/release.yml) checks whether the version

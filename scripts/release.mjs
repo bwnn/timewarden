@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Opens a release PR: bumps the version in package.json on a release/vX.Y.Z
-// branch. Merging that PR is what publishes (see .github/workflows/release.yml).
+// Pushes a release/vX.Y.Z branch that bumps the version in package.json, then
+// links to the page that opens its PR. With --pr it opens the PR itself, which
+// needs the GitHub CLI. Merging that PR is what publishes (see
+// .github/workflows/release.yml).
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 
+const REPOSITORY = 'https://github.com/bwnn/timewarden';
 const PACKAGE = new URL('../package.json', import.meta.url);
 
 /** Run a command and return its output; a failure throws with stderr shown. */
@@ -26,13 +29,21 @@ function bump(version, level) {
     return `${major}.${minor}.${patch + 1}`;
 }
 
-const level = process.argv[2];
-if (!['patch', 'minor', 'major'].includes(level)) {
-    fail('usage: pnpm release <patch|minor|major>');
+const [level, flag, ...rest] = process.argv.slice(2);
+const validFlag = flag === undefined || flag === '--pr';
+if (!['patch', 'minor', 'major'].includes(level) || !validFlag || rest.length > 0) {
+    fail('usage: pnpm release <patch|minor|major> [--pr]');
 }
+const openPr = flag === '--pr';
 
 // Check everything up front, so a failure leaves nothing half done.
-run('gh', 'auth', 'status');
+if (openPr) {
+    try {
+        run('gh', 'auth', 'status');
+    } catch {
+        fail('--pr needs the GitHub CLI installed and signed in; leave it out to use the browser.');
+    }
+}
 if (run('git', 'branch', '--show-current') !== 'main') fail('switch to main first.');
 if (run('git', 'status', '--porcelain')) fail('commit or stash your changes first.');
 run('git', 'fetch', '--quiet', '--tags', 'origin', 'main');
@@ -52,20 +63,23 @@ pkg.version = bump(pkg.version, level);
 const next = `v${pkg.version}`;
 const branch = `release/${next}`;
 
-run('git', 'switch', '--quiet', '--create', branch);
-writeFileSync(PACKAGE, `${JSON.stringify(pkg, null, 4)}\n`);
-run('git', 'commit', '--quiet', '--message', `Release ${next}`, 'package.json');
-run('git', 'push', '--quiet', '--set-upstream', 'origin', branch);
-
+// GitHub fills in the PR title and description from a branch's only commit.
+const title = `Release ${next}`;
 const body = `Merging this PR signs and publishes ${next}. Close it to cancel.
 
-## Changes since ${current}
+Changes since ${current}:
 
 ${changes}`;
-const url = run(
-    'gh',
-    ...['pr', 'create', '--base', 'main', '--head', branch],
-    ...['--title', `Release ${next}`, '--body', body],
-);
+
+run('git', 'switch', '--quiet', '--create', branch);
+writeFileSync(PACKAGE, `${JSON.stringify(pkg, null, 4)}\n`);
+run('git', 'commit', '--quiet', '--message', title, '--message', body, 'package.json');
+run('git', 'push', '--quiet', '--set-upstream', 'origin', branch);
+
+if (openPr) {
+    const target = ['--base', 'main', '--head', branch];
+    console.log(run('gh', 'pr', 'create', ...target, '--title', title, '--body', body));
+} else {
+    console.log(`[release] Open the PR: ${REPOSITORY}/compare/main...${branch}?expand=1`);
+}
 run('git', 'switch', '--quiet', 'main');
-console.log(`[release] ${next}: ${url}`);
