@@ -92,6 +92,30 @@ describe('TabTracker', () => {
         expect(tracker.activeTab()).toBeNull();
     });
 
+    it('keeps counting while the popup is open, and stops if focus left with it', async () => {
+        await browser.tabs.create({ url: 'https://active.test/', active: true, windowId: 1 });
+        await tracker.recover();
+
+        browser.windowFocused = false;
+        await tracker.popupToggled(true);
+        await tracker.focusWindow(browser.windows.WINDOW_ID_NONE);
+        expect(tracker.countingTabs().map((tab) => tab.reason)).toEqual(['focused']);
+
+        await tracker.popupToggled(false);
+        expect(tracker.countingTabs()).toEqual([]);
+    });
+
+    it('has no focused tab when the browser has no windows', async () => {
+        vi.spyOn(browser.windows, 'getLastFocused').mockRejectedValue(
+            new Error('No last-focused window'),
+        );
+
+        await tracker.recover();
+
+        expect(tracker.activeTab()).toBeNull();
+        vi.restoreAllMocks();
+    });
+
     it('follows tab activation, navigation and removal', async () => {
         await browser.tabs.create({ url: 'https://first.test/', active: true, windowId: 1 });
         await browser.tabs.create({ url: 'https://second.test/', active: false, windowId: 1 });

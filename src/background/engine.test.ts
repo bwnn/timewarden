@@ -131,6 +131,21 @@ afterEach(() => {
 });
 
 describe('tracking', () => {
+    it('stops at the next flush when the browser lost focus without an event', async () => {
+        const rule = makeRule({ patterns: ['example.com'] });
+        await boot({
+            config: makeConfig([rule], { resetTime: '00:00' }),
+            tabs: [{ url: 'https://example.com/', active: true }],
+        });
+        expect(openFor(rule.id)).toBeDefined();
+
+        advance(30);
+        browser.windowFocused = false;
+        await expectEngine().flushNow();
+
+        expect(storedRuntime().open).toEqual([]);
+    });
+
     it('tracks the focused tab on a rule and records the stretch on focus switch', async () => {
         const rule = makeRule({ patterns: ['example.com'] });
         const [tab] = await boot({

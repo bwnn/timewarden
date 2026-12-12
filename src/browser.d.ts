@@ -39,9 +39,18 @@ declare namespace browser {
             url?: string;
         }
 
+        interface Port {
+            onDisconnect: { addListener(callback: () => void): void };
+        }
+
+        function connect(): Port;
         function sendMessage(message: unknown): Promise<unknown>;
         function getURL(path: string): string;
         function openOptionsPage(): Promise<void>;
+
+        const onConnect: {
+            addListener(callback: (port: Port) => void): void;
+        };
 
         const onMessage: {
             addListener(

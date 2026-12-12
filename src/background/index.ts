@@ -47,6 +47,12 @@ browser.alarms.onAlarm.addListener((alarm) => {
 
 browser.runtime.onMessage.addListener((message) => engine.message(message));
 
+// Only the popup connects, and its port closes with it.
+browser.runtime.onConnect.addListener((port) => {
+    run(engine.popupToggled(true));
+    port.onDisconnect.addListener(() => run(engine.popupToggled(false)));
+});
+
 browser.storage.onChanged.addListener((changes, areaName) => {
     // Config only: the background is the sole writer of `runtime` and `day:*`,
     // so reacting to those would just echo our own writes back into the queue.

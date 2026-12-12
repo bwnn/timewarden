@@ -43,6 +43,7 @@ export class TabTracker {
     private readonly activeByWindow = new Map<number, number>();
     private focusedWindowId = -1;
     private idle = false;
+    private openPopups = 0;
 
     /** Rebuild from the browser after a background (re)start. */
     async recover(): Promise<void> {
@@ -74,12 +75,18 @@ export class TabTracker {
         this.focusedWindowId = windowId;
     }
 
-    /** Ask the browser which window really has focus. */
+    /** The popup takes focus from its window in Chrome, but must not pause the count. */
+    async popupToggled(open: boolean): Promise<void> {
+        this.openPopups += open ? 1 : -1;
+        await this.refreshFocus();
+    }
+
+    /** Ask the browser which window really has focus; an open popup counts as its window. */
     async refreshFocus(): Promise<void> {
-        const focused = await browser.windows.getLastFocused();
-        this.focusedWindowId = focused.focused
-            ? (focused.id ?? browser.windows.WINDOW_ID_NONE)
-            : browser.windows.WINDOW_ID_NONE;
+        // Rejects when no window is open, as on macOS after closing the last one.
+        const last = await browser.windows.getLastFocused().catch(() => null);
+        const focused = last?.focused || this.openPopups > 0;
+        this.focusedWindowId = (focused && last?.id) || browser.windows.WINDOW_ID_NONE;
     }
 
     /** Store a full tab snapshot (recovery, or a tab we had not seen yet). */

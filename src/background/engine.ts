@@ -173,6 +173,14 @@ export class Engine {
         });
     }
 
+    popupToggled(open: boolean): Promise<void> {
+        return this.enqueue(async () => {
+            await this.init();
+            await this.tracker.popupToggled(open);
+            await this.reconcile(this.now());
+        });
+    }
+
     idleChanged(state: browser.idle.IdleState): Promise<void> {
         return this.enqueue(async () => {
             await this.init();
@@ -189,6 +197,8 @@ export class Engine {
             // next change may be the same instant; forget it to re-arm.
             if (name === TICK_ALARM) this.tickAt = null;
             if (name === FLUSH_ALARM) {
+                // Chrome can skip the event when another app takes focus.
+                await this.tracker.refreshFocus();
                 await this.rolloverIfNeeded(now);
                 this.flushAll(now);
             }
