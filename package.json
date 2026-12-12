@@ -21,14 +21,15 @@
         "svelte-check": "svelte-check",
         "lint": "biome check",
         "lint:fix": "biome check --write",
-        "lint:ext": "web-ext lint --source-dir dist",
+        "lint:ext": "web-ext lint --self-hosted --source-dir dist",
         "format": "biome format --write",
         "test": "vitest run",
         "test:watch": "vitest",
         "bench": "vitest bench --run",
         "check": "biome check && tsc --noEmit && svelte-check && vitest run",
         "fix": "biome check --write",
-        "bundle:firefox": "pnpm run build && web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest"
+        "bundle:firefox": "pnpm run build && web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest",
+        "release": "node scripts/release.mjs"
     },
     "devDependencies": {
         "@biomejs/biome": "2.6.10",
@@ -41,6 +42,6 @@
         "typescript": "^6.0.3",
         "vite": "^8.4.2",
         "vitest": "^5.1.2",
-        "web-ext": "^10.9.0"
+        "web-ext": "^10.10.0"
     }
 }

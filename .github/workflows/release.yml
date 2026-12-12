@@ -1,71 +1,129 @@
 name: Release
 
+# The rule: if the version in package.json on main has no tag yet, release it.
+#
+# `pnpm release <patch|minor|major>` opens the PR that bumps the version, and
+# merging it is the sign-off. Every other push to main stops after the first job.
+
 on:
     push:
-        tags:
-            - "v*"
+        branches: [main]
 
 permissions:
-    contents: write
+    contents: read
+
+# One release at a time, and never cancel one halfway.
+concurrency:
+    group: release
+    cancel-in-progress: false
 
 jobs:
-    build-and-release:
+    version:
         runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.check.outputs.version }}
+            release: ${{ steps.check.outputs.release }}
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+
+            - name: Check whether this version is released
+              id: check
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  version=$(node -p "require('./package.json').version")
+                  # Lists matching tags, so "no tag" is an empty result and any
+                  # API error fails the job instead of looking like a new version.
+                  tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" \
+                    --jq ".[] | select(.ref == \"refs/tags/v$version\") | .ref")
+                  if [ -n "$tag" ]; then release=false; else release=true; fi
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+                  echo "release=$release" >> "$GITHUB_OUTPUT"
+                  echo "v$version: release=$release" >> "$GITHUB_STEP_SUMMARY"
+
+    build:
+        needs: version
+        if: needs.version.outputs.release == 'true'
+        uses: ./.github/workflows/ci.yml
+
+    # The only job that can read the Mozilla keys. They are stored in the
+    # `release` environment, which only main may use.
+    sign:
+        needs: [version, build]
+        runs-on: ubuntu-latest
+        environment: release
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
 
             - name: Install pnpm
-              uses: pnpm/action-setup@v4
+              uses: pnpm/action-setup@v6
 
             - name: Setup Node.js
-              uses: actions/setup-node@v6
+              uses: actions/setup-node@v7
               with:
                   node-version-file: .node-version
-                  cache: pnpm
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+              run: pnpm install --frozen-lockfile --ignore-scripts
 
-            - name: Lint
-              run: pnpm run lint
-
-            - name: Typecheck
-              run: pnpm run typecheck
-
-            - name: Svelte check
-              run: pnpm run svelte-check
-
-            - name: Test
-              run: pnpm test
-
-            - name: Build extension
-              run: pnpm run build
-
-            - name: Lint extension
-              run: pnpm run lint:ext
-
-            # ── Firefox (signed) ───────────────────────────────────────
-            - name: "Sign: Firefox"
-              run: |
-                  pnpm exec web-ext sign \
-                    --source-dir dist \
-                    --artifacts-dir web-ext-artifacts \
-                    --channel unlisted \
-                    --api-key "$AMO_JWT_ISSUER" \
-                    --api-secret "$AMO_JWT_SECRET"
-              env:
-                  AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-                  AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-
-            # ── Add new browsers here ─────────────────────────────────
-            # - name: "Bundle: Chrome"
-            #   run: pnpm run bundle:chrome
-
-            # ── Release ────────────────────────────────────────────────
-            - name: Create GitHub Release
-              uses: softprops/action-gh-release@v2
+            - name: Download build
+              uses: actions/download-artifact@v8
               with:
-                  files: web-ext-artifacts/*
-                  generate_release_notes: true
+                  name: dist
+                  path: dist
+
+            - name: Sign for Firefox
+              env:
+                  WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+                  WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+              run: >-
+                  pnpm exec web-ext sign --channel unlisted
+                  --source-dir dist --artifacts-dir signed
+                  --approval-timeout 900000
+
+            - name: Prepare release files
+              env:
+                  VERSION: ${{ needs.version.outputs.version }}
+              run: |
+                  xpi="release/timewarden-$VERSION.xpi"
+                  mkdir release
+                  mv signed/*.xpi "$xpi"
+                  node scripts/updates-json.mjs dist/manifest.json "$xpi" > release/updates.json
+
+            - name: Upload release files
+              uses: actions/upload-artifact@v7
+              with:
+                  name: release
+                  path: release
+                  if-no-files-found: error
+
+    # The only job that can write to the repository. It runs no project code.
+    publish:
+        needs: [version, sign]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+
+        steps:
+            - name: Download release files
+              uses: actions/download-artifact@v8
+              with:
+                  name: release
+                  path: release
+
+            - name: Create tag and GitHub release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  VERSION: ${{ needs.version.outputs.version }}
+              run: >-
+                  gh release create "v$VERSION" release/*
+                  --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+                  --title "v$VERSION" --generate-notes
