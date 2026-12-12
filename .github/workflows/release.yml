@@ -32,14 +32,11 @@ jobs:
 
             - name: Check whether this version is released
               id: check
-              env:
-                  GH_TOKEN: ${{ github.token }}
               run: |
                   version=$(node -p "require('./package.json').version")
-                  # Lists matching tags, so "no tag" is an empty result and any
-                  # API error fails the job instead of looking like a new version.
-                  tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" \
-                    --jq ".[] | select(.ref == \"refs/tags/v$version\") | .ref")
+                  # Empty when there is no such tag. A network error fails the job
+                  # instead of looking like a new version.
+                  tag=$(git ls-remote origin "refs/tags/v$version")
                   if [ -n "$tag" ]; then release=false; else release=true; fi
                   echo "version=$version" >> "$GITHUB_OUTPUT"
                   echo "release=$release" >> "$GITHUB_OUTPUT"
@@ -121,6 +118,7 @@ jobs:
 
             - name: Create tag and GitHub release
               env:
+                  # Created by GitHub for each run; not a secret to set up.
                   GH_TOKEN: ${{ github.token }}
                   VERSION: ${{ needs.version.outputs.version }}
               run: >-
