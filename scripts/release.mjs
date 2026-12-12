@@ -65,9 +65,7 @@ const branch = `release/${next}`;
 
 // GitHub fills in the PR title and description from a branch's only commit.
 const title = `Release ${next}`;
-const body = `Merging this PR signs and publishes ${next}. Close it to cancel.
-
-Changes since ${current}:
+const body = `Changes since ${current}:
 
 ${changes}`;
 
