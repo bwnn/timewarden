@@ -49,7 +49,7 @@ jobs:
 
     # The only job that can read the Mozilla keys. They are stored in the
     # `release` environment, which only main may use.
-    sign:
+    firefox:
         needs: [version, build]
         runs-on: ubuntu-latest
         environment: release
@@ -77,34 +77,59 @@ jobs:
                   name: dist
                   path: dist
 
-            - name: Sign for Firefox
+            - name: Sign with Mozilla
               env:
                   WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
                   WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
               run: >-
                   pnpm exec web-ext sign --channel unlisted
-                  --source-dir dist --artifacts-dir signed
+                  --source-dir dist/firefox --artifacts-dir signed
                   --approval-timeout 900000
 
             - name: Prepare release files
               env:
                   VERSION: ${{ needs.version.outputs.version }}
               run: |
-                  xpi="release/timewarden-$VERSION.xpi"
+                  xpi="release/timewarden-firefox-$VERSION.xpi"
                   mkdir release
                   mv signed/*.xpi "$xpi"
-                  node scripts/updates-json.mjs dist/manifest.json "$xpi" > release/updates.json
+                  node scripts/updates-json.mjs dist/firefox/manifest.json "$xpi" > release/updates.json
 
             - name: Upload release files
               uses: actions/upload-artifact@v7
               with:
-                  name: release
+                  name: release-firefox
                   path: release
                   if-no-files-found: error
 
+    # Chrome has nothing to sign, so this only zips the build.
+    chrome:
+        needs: build
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Download build
+              uses: actions/download-artifact@v8
+              with:
+                  name: dist
+                  path: dist
+
+            # No version in the name: the README links to the latest one.
+            - name: Zip for Chrome
+              working-directory: dist/chrome
+              run: zip -r "$GITHUB_WORKSPACE/timewarden-chrome.zip" .
+
+            - name: Upload release files
+              uses: actions/upload-artifact@v7
+              with:
+                  name: release-chrome
+                  path: timewarden-chrome.zip
+                  if-no-files-found: error
+
     # The only job that can write to the repository. It runs no project code.
+    # It waits for both browsers, so a release is never missing one.
     publish:
-        needs: [version, sign]
+        needs: [version, firefox, chrome]
         runs-on: ubuntu-latest
         permissions:
             contents: write
@@ -113,8 +138,9 @@ jobs:
             - name: Download release files
               uses: actions/download-artifact@v8
               with:
-                  name: release
+                  pattern: release-*
                   path: release
+                  merge-multiple: true
 
             - name: Create tag and GitHub release
               env:

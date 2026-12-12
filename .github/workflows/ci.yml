@@ -41,11 +41,11 @@ jobs:
             - name: Lint, typecheck and test
               run: pnpm run check
 
-            - name: Build extension
+            - name: Build for Firefox and Chrome
               run: pnpm run build
 
-            - name: Lint extension
-              run: pnpm run lint:ext
+            - name: Lint Firefox build
+              run: pnpm run lint:firefox
 
             - name: Upload build
               uses: actions/upload-artifact@v7

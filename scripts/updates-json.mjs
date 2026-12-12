@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Prints the update manifest Firefox polls (`update_url` in manifest.json) for
-// a signed .xpi: node scripts/updates-json.mjs <manifest.json> <signed.xpi>
+// Prints the update manifest Firefox polls (`update_url` in
+// manifest/firefox.json) for a signed .xpi:
+// node scripts/updates-json.mjs <manifest.json> <signed.xpi>
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
