@@ -48,7 +48,13 @@ export function createEffects(): SideEffects {
 
         async notify(id, title, message) {
             await attempt('notification', () =>
-                browser.notifications.create(id, { type: 'basic', title, message }),
+                browser.notifications.create(id, {
+                    type: 'basic',
+                    // Chrome shows nothing when a notification has no icon.
+                    iconUrl: browser.runtime.getURL('icons/icon-128.png'),
+                    title,
+                    message,
+                }),
             );
         },
 

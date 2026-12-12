@@ -2,10 +2,10 @@
  * Background entry point: register every listener synchronously, once, at
  * module top level.
  *
- * Firefox loads this as an event page and unloads it when idle, so a listener
- * registered later would miss the event that woke the page. All behaviour
- * lives in the engine; this file only forwards events and logs failures so a
- * single bad event cannot leave the extension silently dead.
+ * The browser unloads the background when idle, so a listener registered later
+ * would miss the event that woke it. All behaviour lives in the engine; this
+ * file only forwards events and logs failures so a single bad event cannot
+ * leave the extension silently dead.
  */
 
 import { createEngine } from './engine';
@@ -46,6 +46,12 @@ browser.alarms.onAlarm.addListener((alarm) => {
 });
 
 browser.runtime.onMessage.addListener((message) => engine.message(message));
+
+// Only the popup connects, and its port closes with it.
+browser.runtime.onConnect.addListener((port) => {
+    run(engine.popupToggled(true));
+    port.onDisconnect.addListener(() => run(engine.popupToggled(false)));
+});
 
 browser.storage.onChanged.addListener((changes, areaName) => {
     // Config only: the background is the sole writer of `runtime` and `day:*`,
