@@ -22,18 +22,21 @@ function readJson(file: string) {
 // One build per browser: `vite build --mode firefox` writes dist/firefox and
 // `vite build --mode chrome` writes dist/chrome. The code is the same in both.
 export default defineConfig(({ mode: browser }) => {
-    if (browser !== 'firefox' && browser !== 'chrome') {
-        throw new Error('Choose a browser: --mode firefox or --mode chrome');
-    }
     const dist = resolve(__dirname, 'dist', browser);
 
     return {
         plugins: [
             tailwindcss(),
             svelte(),
-            // Post-build: flatten HTML entrypoints, copy icons, write the manifest
+            // After the build: flatten HTML entrypoints, copy icons, write the manifest
             {
-                name: 'extension-post-build',
+                name: 'extension-build',
+                // Checked here, not on load: svelte-check loads this file too
+                buildStart() {
+                    if (browser !== 'firefox' && browser !== 'chrome') {
+                        throw new Error('Choose a browser: --mode firefox or --mode chrome');
+                    }
+                },
                 writeBundle() {
                     const entrypointsDir = resolve(dist, 'src', 'entrypoints');
 
