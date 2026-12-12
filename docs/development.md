@@ -29,6 +29,7 @@ To load a build by hand, open `about:debugging#/runtime/this-firefox`, choose
 | `pnpm lint` | Lint and format-check with Biome |
 | `pnpm lint:ext` | Validate the built extension with `web-ext lint` |
 | `pnpm bundle:firefox` | Build an unsigned `.zip` for Firefox |
+| `pnpm release` | Prepare a release PR (see [Releasing](#releasing)) |
 
 `pnpm check` is the local gate and never modifies files; tests live next to the
 code as `src/**/*.test.ts`.
@@ -48,9 +49,36 @@ code as `src/**/*.test.ts`.
 
 ## Releasing
 
-Bump the version in both `manifest.json` and `package.json`, commit it, then
-push a `v*` tag (`git tag v1.2.3 && git push origin v1.2.3`).
+```bash
+pnpm release minor   # or patch, major
+```
 
-The release workflow checks and builds the extension, signs it with Mozilla and
-attaches the `.xpi` to a new GitHub release. Signing needs the `AMO_JWT_ISSUER`
-and `AMO_JWT_SECRET` repository secrets.
+Run it on an up-to-date `main`. It bumps the version in `package.json`, pushes a
+`release/vX.Y.Z` branch and prints a link that opens the PR, with the changes
+since the last release filled in. Merging the PR publishes it; closing the PR
+cancels it.
+
+Add `--pr` to open the PR from the terminal instead, which needs the
+[GitHub CLI](https://cli.github.com/).
+
+The rule behind it: on every push to `main`, the
+[release workflow](../.github/workflows/release.yml) checks whether the version
+in `package.json` has a tag. If not, it builds the extension, signs it with
+Mozilla, and creates the tag and GitHub release. The build copies the version
+into the extension's manifest, so `package.json` is the only place it is set.
+
+Each release includes the signed `.xpi` and an `updates.json`, which installed
+copies check to update themselves.
+
+### If a release fails
+
+Use **Re-run failed jobs** on the workflow run. Mozilla signs each version only
+once, so if signing says the version already exists, change `package.json` to the
+next patch version in a PR and merge that instead.
+
+### Signing keys
+
+`AMO_JWT_ISSUER` and `AMO_JWT_SECRET` come from the
+[Mozilla API keys page](https://addons.mozilla.org/developers/addon/api/key/).
+Store them as secrets of a GitHub environment named `release` that only allows
+deployments from `main`, not as repository secrets.

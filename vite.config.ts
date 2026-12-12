@@ -1,4 +1,13 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import {
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { resolve } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
@@ -6,11 +15,15 @@ import { defineConfig } from 'vite';
 
 const __dirname = import.meta.dirname;
 
+function readJson(file: string) {
+    return JSON.parse(readFileSync(resolve(__dirname, file), 'utf8'));
+}
+
 export default defineConfig({
     plugins: [
         tailwindcss(),
         svelte(),
-        // Post-build: flatten HTML entrypoints to dist root, copy manifest + icons
+        // Post-build: flatten HTML entrypoints to dist root, write manifest, copy icons
         {
             name: 'extension-post-build',
             writeBundle() {
@@ -28,8 +41,13 @@ export default defineConfig({
                     rmSync(resolve(dist, 'src'), { recursive: true, force: true });
                 }
 
-                // Copy manifest.json
-                copyFileSync(resolve(__dirname, 'manifest.json'), resolve(dist, 'manifest.json'));
+                // Write manifest.json with the version from package.json, its only source
+                const { version } = readJson('package.json');
+                const manifest = { ...readJson('manifest.json'), version };
+                writeFileSync(
+                    resolve(dist, 'manifest.json'),
+                    `${JSON.stringify(manifest, null, 4)}\n`,
+                );
 
                 // Copy static/icons
                 const iconsSource = resolve(__dirname, 'static', 'icons');

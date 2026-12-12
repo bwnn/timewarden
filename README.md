@@ -23,7 +23,8 @@ blocks them when time runs out. Like Screen Time, for your browser.
 
 Requires Firefox 140 or later. Download the `.xpi` from the
 [latest release](https://github.com/bwnn/timewarden/releases/latest) and open it
-in Firefox, or [build it from source](docs/development.md).
+in Firefox, or [build it from source](docs/development.md). Installed copies
+update themselves from later releases.
 
 ## Documentation
 
