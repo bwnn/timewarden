@@ -80,9 +80,10 @@ in `package.json` has a tag. If not, it builds the extension, signs it with
 Mozilla, and creates the tag and GitHub release. The build copies the version
 into the extension's manifest, so `package.json` is the only place it is set.
 
-Each release includes the signed `.xpi` and an `updates.json`, which installed
-Firefox copies check to update themselves. It also includes
-`timewarden-chrome.zip`, which is unsigned and does not update itself.
+Each release includes the signed `timewarden-firefox-X.Y.Z.xpi` and an
+`updates.json`, which installed Firefox copies check to update themselves. It
+also includes `timewarden-chrome.zip`, which is unsigned and does not update
+itself.
 
 ### If a release fails
 

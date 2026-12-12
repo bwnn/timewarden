@@ -91,7 +91,7 @@ jobs:
               env:
                   VERSION: ${{ needs.version.outputs.version }}
               run: |
-                  xpi="release/timewarden-$VERSION.xpi"
+                  xpi="release/timewarden-firefox-$VERSION.xpi"
                   mkdir release
                   mv signed/*.xpi "$xpi"
                   node scripts/updates-json.mjs dist/firefox/manifest.json "$xpi" > release/updates.json

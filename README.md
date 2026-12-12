@@ -23,10 +23,10 @@ websites and blocks them when time runs out. Like Screen Time, for your browser.
 
 ### Firefox
 
-Requires Firefox 140 or later. Download the `.xpi` from the
+Requires Firefox 140 or later. Download `timewarden-firefox-X.Y.Z.xpi` from the
 [latest release](https://github.com/bwnn/timewarden/releases/latest) and open it
-in Firefox, or [build it from source](docs/development.md). Installed Firefox
-copies update themselves from later releases.
+in Firefox, or [build it from source](docs/development.md). Installed copies
+update themselves from later releases.
 
 ### Chrome
 
