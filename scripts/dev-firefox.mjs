@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Development runner: builds once, then keeps `vite build --watch` and
 // `web-ext run` alive together so Firefox loads the extension and picks up
-// every rebuild of `dist/`.
+// every rebuild of `dist/firefox/`.
 import { spawn } from 'node:child_process';
 
 const children = new Set();
@@ -64,7 +64,7 @@ async function main() {
     }
 
     runLongLived('vite', ['build', '--watch']);
-    runLongLived('web-ext', ['run', '--source-dir', 'dist']);
+    runLongLived('web-ext', ['run', '--source-dir', 'dist/firefox']);
 }
 
 process.on('SIGINT', () => shutdown());

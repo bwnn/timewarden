@@ -21,14 +21,14 @@
         "svelte-check": "svelte-check",
         "lint": "biome check",
         "lint:fix": "biome check --write",
-        "lint:ext": "web-ext lint --self-hosted --source-dir dist",
+        "lint:ext": "web-ext lint --self-hosted --source-dir dist/firefox",
         "format": "biome format --write",
         "test": "vitest run",
         "test:watch": "vitest",
         "bench": "vitest bench --run",
         "check": "biome check && tsc --noEmit && svelte-check && vitest run",
         "fix": "biome check --write",
-        "bundle:firefox": "pnpm run build && web-ext build --source-dir dist --artifacts-dir web-ext-artifacts --overwrite-dest",
+        "bundle": "pnpm run build && web-ext build --source-dir dist/firefox --artifacts-dir web-ext-artifacts --filename timewarden-firefox.zip --overwrite-dest && web-ext build --source-dir dist/chrome --artifacts-dir web-ext-artifacts --filename timewarden-chrome.zip --overwrite-dest",
         "release": "node scripts/release.mjs"
     },
     "devDependencies": {

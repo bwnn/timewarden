@@ -2,24 +2,7 @@
     "manifest_version": 3,
     "name": "TimeWarden",
     "description": "Enforce daily time limits on websites. Take control of your browsing habits.",
-    "browser_specific_settings": {
-        "gecko": {
-            "id": "timewarden@bwnn",
-            "strict_min_version": "140.0",
-            "update_url": "https://github.com/bwnn/timewarden/releases/latest/download/updates.json",
-            "data_collection_permissions": {
-                "required": ["none"]
-            }
-        },
-        "gecko_android": {
-            "strict_min_version": "142.0"
-        }
-    },
     "permissions": ["tabs", "storage", "notifications", "idle", "alarms"],
-    "background": {
-        "scripts": ["background/index.js"],
-        "type": "module"
-    },
     "action": {
         "default_popup": "popup.html",
         "default_icon": {

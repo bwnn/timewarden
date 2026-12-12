@@ -48,7 +48,8 @@ jobs:
         uses: ./.github/workflows/ci.yml
 
     # The only job that can read the Mozilla keys. They are stored in the
-    # `release` environment, which only main may use.
+    # `release` environment, which only main may use. Chrome needs no keys
+    # because its zip is not signed.
     sign:
         needs: [version, build]
         runs-on: ubuntu-latest
@@ -83,7 +84,7 @@ jobs:
                   WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
               run: >-
                   pnpm exec web-ext sign --channel unlisted
-                  --source-dir dist --artifacts-dir signed
+                  --source-dir dist/firefox --artifacts-dir signed
                   --approval-timeout 900000
 
             - name: Prepare release files
@@ -93,7 +94,10 @@ jobs:
                   xpi="release/timewarden-$VERSION.xpi"
                   mkdir release
                   mv signed/*.xpi "$xpi"
-                  node scripts/updates-json.mjs dist/manifest.json "$xpi" > release/updates.json
+                  node scripts/updates-json.mjs dist/firefox/manifest.json "$xpi" > release/updates.json
+                  # Unsigned zip for Chrome. The name has no version so that
+                  # releases/latest/download/timewarden-chrome.zip stays valid.
+                  pnpm exec web-ext build --source-dir dist/chrome --artifacts-dir release --filename timewarden-chrome.zip
 
             - name: Upload release files
               uses: actions/upload-artifact@v7

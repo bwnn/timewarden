@@ -1,7 +1,7 @@
 # <img src="static/icons/icon.svg" width="32" height="32" alt=""> TimeWarden
 
-A Firefox extension that sets daily and weekly time limits on websites and
-blocks them when time runs out. Like Screen Time, for your browser.
+A Firefox and Chrome extension that sets daily and weekly time limits on
+websites and blocks them when time runs out. Like Screen Time, for your browser.
 
 ![Dashboard with summary tiles and a stacked daily chart](docs/screenshots/dashboard.png)
 
@@ -21,10 +21,33 @@ blocks them when time runs out. Like Screen Time, for your browser.
 
 ## Install
 
+### Firefox
+
 Requires Firefox 140 or later. Download the `.xpi` from the
 [latest release](https://github.com/bwnn/timewarden/releases/latest) and open it
-in Firefox, or [build it from source](docs/development.md). Installed copies
-update themselves from later releases.
+in Firefox, or [build it from source](docs/development.md). Installed Firefox
+copies update themselves from later releases.
+
+### Chrome
+
+Requires Chrome 148 or later on Windows, macOS or Linux. It is not in the Chrome
+Web Store, so it is loaded unpacked:
+
+1. Download
+   [timewarden-chrome.zip](https://github.com/bwnn/timewarden/releases/latest/download/timewarden-chrome.zip)
+   and unzip it into a folder you will keep, not Downloads or a cloud-synced
+   folder, because Chrome runs the extension from there.
+2. Open `chrome://extensions` and turn on Developer mode, which must stay on.
+3. Choose Load unpacked and pick the folder that contains `manifest.json`.
+
+Unlike Firefox, the Chrome version does not update itself. To update, download
+the new zip, replace the contents of the same folder, and click the reload icon
+on `chrome://extensions`. Rules and history are kept, but removing the extension
+deletes them. Check the [releases page](https://github.com/bwnn/timewarden/releases)
+for new versions.
+
+If warnings do not appear, allow notifications for Chrome in the Windows or
+macOS settings.
 
 ## Documentation
 
