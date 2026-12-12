@@ -594,6 +594,9 @@ describe('notifications', () => {
 
         expect(browser.notificationList).toHaveLength(1);
         expect(browser.notificationList[0]?.message).toBe('Example: 10 min left today');
+        expect(browser.notificationList[0]?.iconUrl).toBe(
+            browser.runtime.getURL('icons/icon-128.png'),
+        );
         expect(storedRuleDay(rule.id)?.notified).toEqual(['daily:timeLeft:600']);
 
         await expectEngine().flushNow();

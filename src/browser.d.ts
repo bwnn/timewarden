@@ -1,7 +1,7 @@
 /**
  * Minimal type declarations for the WebExtension `browser` API.
  *
- * Firefox exposes `browser.*` globally in extension contexts.
+ * The extension API is exposed as `browser.*` in every extension context.
  * This covers only the APIs TimeWarden uses — expand as needed.
  */
 
@@ -18,7 +18,7 @@ declare namespace browser {
             remove(keys: string | string[]): Promise<void>;
         }
         const local: StorageArea;
-        /** Cleared when the browser restarts; survives event-page restarts. */
+        /** Cleared when the browser restarts; survives background restarts. */
         const session: StorageArea;
 
         const onChanged: {

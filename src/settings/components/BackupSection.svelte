@@ -52,7 +52,7 @@ function download(name: string, text: string): void {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    // Release the blob once Firefox has started the download.
+    // Release the blob once the browser has started the download.
     setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 

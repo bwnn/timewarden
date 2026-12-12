@@ -61,8 +61,34 @@ describe('TabTracker', () => {
         await tracker.recover();
         tracker.update(2, { audible: true });
 
-        tracker.focusWindow(browser.windows.WINDOW_ID_NONE);
+        browser.windowFocused = false;
+        await tracker.focusWindow(browser.windows.WINDOW_ID_NONE);
         expect(tracker.countingTabs().map((tab) => tab.tabId)).toEqual([2]);
+        expect(tracker.activeTab()).toBeNull();
+    });
+
+    it('keeps the focused window when a stale WINDOW_ID_NONE arrives', async () => {
+        await browser.tabs.create({ url: 'https://active.test/', active: true, windowId: 1 });
+        await browser.tabs.create({ url: 'https://music.test/', active: false, windowId: 1 });
+        await tracker.recover();
+        tracker.update(2, { audible: true });
+
+        await tracker.focusWindow(browser.windows.WINDOW_ID_NONE);
+
+        expect(tracker.countingTabs().map((tab) => [tab.tabId, tab.reason])).toEqual([
+            [1, 'focused'],
+            [2, 'audible'],
+        ]);
+        expect(tracker.activeTab()?.tab.url).toBe('https://active.test/');
+    });
+
+    it('recovers no focused tab when the browser is unfocused', async () => {
+        await browser.tabs.create({ url: 'https://active.test/', active: true, windowId: 1 });
+        browser.windowFocused = false;
+
+        await tracker.recover();
+
+        expect(tracker.countingTabs()).toEqual([]);
         expect(tracker.activeTab()).toBeNull();
     });
 

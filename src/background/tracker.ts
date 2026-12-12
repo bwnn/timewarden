@@ -3,7 +3,7 @@
  *
  * The tracker answers one question for the engine: which tabs count right now,
  * and in what role. It never touches storage; it is rebuilt from
- * `tabs.query`/`windows.getLastFocused` whenever the event page starts.
+ * `tabs.query`/`windows.getLastFocused` whenever the background starts.
  *
  * A tab counts when it is the active tab of the focused window and the system
  * is not idle, or when it is audible (audible tabs count even while idle).
@@ -44,7 +44,7 @@ export class TabTracker {
     private focusedWindowId = -1;
     private idle = false;
 
-    /** Rebuild from the browser after an event-page (re)start. */
+    /** Rebuild from the browser after a background (re)start. */
     async recover(): Promise<void> {
         const tabs = await browser.tabs.query({});
         for (const tab of tabs) {
@@ -53,8 +53,7 @@ export class TabTracker {
             if (tab.active) this.activeByWindow.set(tab.windowId, tab.id);
         }
 
-        const focused = await browser.windows.getLastFocused();
-        this.focusedWindowId = focused.id ?? -1;
+        await this.refreshFocus();
     }
 
     setIdle(idle: boolean): void {
@@ -65,8 +64,22 @@ export class TabTracker {
         return this.idle;
     }
 
-    focusWindow(windowId: number): void {
+    async focusWindow(windowId: number): Promise<void> {
+        // Chrome can report WINDOW_ID_NONE after the new window's id while that
+        // window still has focus, so check with the browser instead of trusting it.
+        if (windowId === browser.windows.WINDOW_ID_NONE) {
+            await this.refreshFocus();
+            return;
+        }
         this.focusedWindowId = windowId;
+    }
+
+    /** Ask the browser which window really has focus. */
+    async refreshFocus(): Promise<void> {
+        const focused = await browser.windows.getLastFocused();
+        this.focusedWindowId = focused.focused
+            ? (focused.id ?? browser.windows.WINDOW_ID_NONE)
+            : browser.windows.WINDOW_ID_NONE;
     }
 
     /** Store a full tab snapshot (recovery, or a tab we had not seen yet). */

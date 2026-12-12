@@ -66,9 +66,9 @@ interface DesiredTracking {
 const SESSION_MARKER_KEY = 'engineSession';
 
 /**
- * Longest gap credited to a session that survived an event-page unload. The
- * 30 s flush alarm wakes the page well within this; a longer gap means the
- * machine slept, and that time was not spent on the site.
+ * Longest gap credited to a session that survived a background unload. The
+ * 30 s flush alarm wakes it well within this; a longer gap means the machine
+ * slept, and that time was not spent on the site.
  */
 const MAX_RESUME_GAP_MS = 5 * 60_000;
 
@@ -168,7 +168,7 @@ export class Engine {
     windowFocused(windowId: number): Promise<void> {
         return this.enqueue(async () => {
             await this.init();
-            this.tracker.focusWindow(windowId);
+            await this.tracker.focusWindow(windowId);
             await this.reconcile(this.now());
         });
     }
@@ -289,7 +289,7 @@ export class Engine {
     }
 
     /**
-     * Persisted sessions resume after an event-page unload, but must not
+     * Persisted sessions resume after a background unload, but must not
      * credit time from before a browser restart or across a machine sleep.
      * Such sessions end at their last flush; nothing past it is counted.
      */

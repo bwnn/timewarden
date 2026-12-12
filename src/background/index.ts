@@ -2,10 +2,10 @@
  * Background entry point: register every listener synchronously, once, at
  * module top level.
  *
- * Firefox loads this as an event page and unloads it when idle, so a listener
- * registered later would miss the event that woke the page. All behaviour
- * lives in the engine; this file only forwards events and logs failures so a
- * single bad event cannot leave the extension silently dead.
+ * The browser unloads the background when idle, so a listener registered later
+ * would miss the event that woke it. All behaviour lives in the engine; this
+ * file only forwards events and logs failures so a single bad event cannot
+ * leave the extension silently dead.
  */
 
 import { createEngine } from './engine';

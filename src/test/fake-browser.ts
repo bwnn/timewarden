@@ -74,6 +74,7 @@ export interface FakeNotification {
     title: string;
     message: string;
     type: string;
+    iconUrl?: string;
 }
 
 export interface FakeBadgeColor {
@@ -133,7 +134,7 @@ export interface FakeBrowser {
     notifications: {
         create(
             id: string,
-            options: { title: string; message: string; type?: string },
+            options: { title: string; message: string; type?: string; iconUrl?: string },
         ): Promise<string>;
         clear(id: string): Promise<boolean>;
         onClicked: FakeEvent<[string]>;
@@ -161,7 +162,9 @@ export interface FakeBrowser {
     badgeColor: FakeBadgeColor['color'] | null;
     idleState: FakeIdleState;
     idleDetectionInterval: number;
+    /** The last focused window, whether or not the browser itself has focus. */
     focusedWindowId: number;
+    windowFocused: boolean;
     setMessageHandler(handler: ((message: unknown) => unknown | Promise<unknown>) | null): void;
     reset(): void;
     /** Simulate a browser exit: `storage.session` is cleared, `storage.local` kept. */
@@ -363,7 +366,13 @@ export function installFakeBrowser(): FakeBrowser {
         windows: {
             WINDOW_ID_NONE: -1,
             async getLastFocused() {
-                return { id: handle.focusedWindowId, focused: true, type: 'normal' };
+                return {
+                    id: handle.focusedWindowId,
+                    focused:
+                        handle.windowFocused &&
+                        handle.focusedWindowId !== handle.windows.WINDOW_ID_NONE,
+                    type: 'normal',
+                };
             },
             onFocusChanged: focusChanged,
         },
@@ -385,6 +394,7 @@ export function installFakeBrowser(): FakeBrowser {
                     title: options.title,
                     message: options.message,
                     type: options.type ?? 'basic',
+                    iconUrl: options.iconUrl,
                 });
                 return id;
             },
@@ -430,6 +440,7 @@ export function installFakeBrowser(): FakeBrowser {
         idleState: 'active',
         idleDetectionInterval: 60,
         focusedWindowId: 1,
+        windowFocused: true,
 
         setMessageHandler(handler) {
             messageHandler = handler;
@@ -451,6 +462,7 @@ export function installFakeBrowser(): FakeBrowser {
             handle.idleState = 'active';
             handle.idleDetectionInterval = 60;
             handle.focusedWindowId = 1;
+            handle.windowFocused = true;
             nextTabId = 1;
             messageHandler = null;
             storageChanged.clear();
@@ -489,6 +501,7 @@ export function installFakeBrowser(): FakeBrowser {
         },
         emitFocusChanged(windowId) {
             handle.focusedWindowId = windowId;
+            handle.windowFocused = windowId !== handle.windows.WINDOW_ID_NONE;
             focusChanged.emit(windowId);
         },
         emitIdleState(state) {
